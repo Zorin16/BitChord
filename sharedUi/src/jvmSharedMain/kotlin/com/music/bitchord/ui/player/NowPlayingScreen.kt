@@ -40,6 +40,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -767,7 +768,7 @@ private fun videoFullscreenInPlace(windowWidth: Dp, windowHeight: Dp): Boolean =
     minOf(windowWidth, windowHeight) >= IN_PLACE_VIDEO_FULLSCREEN_MIN_SIDE
 
 /** How long the player stands under the lyrics untouched before standing down. */
-private const val LYRICS_CONTROLS_IDLE_MS = 5_000L
+private const val LYRICS_CONTROLS_IDLE_MS = 4_000L
 /** Default Spotify Canvas delay before its optional automatic collapse. */
 private const val SPOTIFY_CANVAS_CONTROLS_IDLE_MS = 5_000L
 /** One shared travel time keeps the deck, credits and stats moving as a unit. */
@@ -1041,6 +1042,12 @@ fun NowPlayingScreen(
      * rather than a still of it.
      */
     onLiveCanvasChanged: (Boolean) -> Unit = {},
+    /**
+     * Lyrics fullscreen idle: true while the lyrics are up and their
+     * controls have auto-hidden, so the host can stand its bottom
+     * navigation bar down too and leave only the words.
+     */
+    onLyricsImmersiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -1586,6 +1593,19 @@ fun NowPlayingScreen(
             lyricsControlsOpen = false
         }
     }
+    // Lyrics fullscreen: once the controls have auto-hidden, the header
+    // (album art thumb + song title) fades out with them and the host's
+    // bottom bar stands down, so only the lyrics remain. Any touch on the
+    // lyrics reveals the controls again (see LyricsPanel), which brings
+    // the header and bar back; back still closes the lyrics.
+    val lyricsImmersive = lyricsOpen && !lyricsControlsOpen && !lyricPicker.picking
+    val lyricsChromeAlpha by animateFloatAsState(
+        targetValue = if (lyricsImmersive) 0f else 1f,
+        animationSpec = tween(durationMillis = 300),
+        label = "lyricsChromeAlpha",
+    )
+    LaunchedEffect(lyricsImmersive) { onLyricsImmersiveChange(lyricsImmersive) }
+    DisposableEffect(Unit) { onDispose { onLyricsImmersiveChange(false) } }
     // How collapsed the sleeve is, whichever surface asked for it — one 420ms
     // ease for the queue and the lyrics both.
     val animatedCollapse = animateFloatAsState(
@@ -3941,6 +3961,9 @@ fun NowPlayingScreen(
                         // is not where the stats sit, nor where a drag should start.
                         Box(
                             modifier = Modifier
+                                // Lyrics fullscreen idle: the collapsed album
+                                // art thumb fades out with the header.
+                                .graphicsLayer { alpha = lyricsChromeAlpha }
                                 // Measured and placed at layout time rather than in
                                 // composition, so the collapse costs a layout pass and
                                 // not a recomposition per frame. Reports no height and
@@ -4421,6 +4444,21 @@ fun NowPlayingScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                // Lyrics fullscreen idle: title/artist and the
+                                // star/share glyphs fade with the controls.
+                                .graphicsLayer { alpha = lyricsChromeAlpha }
+                                // While faded out the row must not take taps
+                                // meant for the lyrics; a tap here reveals
+                                // the chrome again instead.
+                                .then(
+                                    if (lyricsImmersive) {
+                                        Modifier.pointerInput(Unit) {
+                                            detectTapGestures { lyricsControlsOpen = true }
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
                                 // Collapsed, this row shares the header with the sleeve
                                 // rather than sitting under it, and the two are not the
                                 // same height — centring the credits in the taller of

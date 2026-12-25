@@ -167,6 +167,13 @@ enum class LocalFolderTab {
 
         /** Local Music's: the whole device, so its playlists and directories too. */
         val DEVICE = entries.toList()
+
+        /**
+         * Local Music opened from the bottom-bar tile (this fork): only the
+         * songs and the folders they live in. The Library route keeps
+         * [DEVICE] with every tab, exactly as upstream.
+         */
+        val SONGS_FOLDERS = listOf(SONGS, FOLDERS)
     }
 }
 
@@ -270,10 +277,15 @@ internal fun LazyListScope.localFolderItems(
     onSongSwipe: (Song) -> Unit,
 ) {
     val tabs = folder.tabs
+    // The same page state is shared between the Library route (every tab)
+    // and the bottom-bar tile (Songs + Folders only): a tab left selected
+    // on one route may not exist on the other, so fall back to Songs
+    // rather than drawing a tab the control does not offer.
+    val tab = state.tab.takeIf { it in tabs } ?: LocalFolderTab.SONGS
     item(key = "folder-tabs") {
         SegmentedControl(
             options = tabs.map { it.label() },
-            selectedIndex = tabs.indexOf(state.tab).coerceAtLeast(0),
+            selectedIndex = tabs.indexOf(tab).coerceAtLeast(0),
             onSelect = { state.tab = tabs[it] },
             modifier = Modifier.padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 14.dp),
         )
@@ -281,7 +293,7 @@ internal fun LazyListScope.localFolderItems(
 
     // Ahead of the list rather than in the top bar: making a playlist is the
     // one thing this tab is for before there is anything on it.
-    if (state.tab == LocalFolderTab.PLAYLISTS && query.isBlank()) {
+    if (tab == LocalFolderTab.PLAYLISTS && query.isBlank()) {
         folder.onCreatePlaylist?.let { create ->
             item(key = "folder-new-playlist") {
                 NewPlaylistRow(palette, onClick = create)
@@ -291,7 +303,7 @@ internal fun LazyListScope.localFolderItems(
     }
 
     val grid = folder.viewType == LibraryViewType.GRID
-    val empty = when (state.tab) {
+    val empty = when (tab) {
         LocalFolderTab.SONGS -> songs.isEmpty()
         else -> groups.isEmpty()
     }
@@ -300,9 +312,9 @@ internal fun LazyListScope.localFolderItems(
             MessageState(
                 if (query.isNotBlank()) {
                     stringResource(R.string.nothing_matches, query)
-                } else if (state.tab == LocalFolderTab.ALBUMS) {
+                } else if (tab == LocalFolderTab.ALBUMS) {
                     stringResource(R.string.no_local_albums)
-                } else if (state.tab == LocalFolderTab.FOLDERS) {
+                } else if (tab == LocalFolderTab.FOLDERS) {
                     stringResource(R.string.no_local_folders)
                 } else {
                     stringResource(R.string.no_tracks_here)
@@ -328,7 +340,7 @@ internal fun LazyListScope.localFolderItems(
     }
 
     val isCurrentRow = playingRowMatcher(songs, currentSong)
-    when (state.tab) {
+    when (tab) {
         LocalFolderTab.SONGS -> if (grid) {
             gridRows(songs.indices.toList(), columns, key = { "song-${songs[it].videoId}-$it" }) { index ->
                 val song = songs[index]

@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -611,6 +612,14 @@ private fun BitChordApp(
     // and the page is a sibling of the bar rather than a child.
     val navBarScroll = rememberFloatingTabBarScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    // Whether the Local Music page currently on the stack was opened from
+    // the bottom-bar tile (Songs + Folders only) rather than the Library
+    // route (every tab, unchanged). Set by both entry points, read where
+    // the page's tabs are chosen.
+    var localMusicFromTile by rememberSaveable { mutableStateOf(false) }
+    // Lyrics fullscreen idle state from the player: while true, the bottom
+    // bar stands down too, so only the words remain.
+    var lyricsImmersive by remember { mutableStateOf(false) }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
         if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
@@ -1436,18 +1445,22 @@ private fun BitChordApp(
     val libraryLabel = stringResource(R.string.library)
     val radioLabel = stringResource(R.string.radio)
     val searchLabel = stringResource(R.string.search)
+    val localMusicLabel = stringResource(R.string.local_music)
+    val audioFilesLabel = stringResource(R.string.audio_files_on_device)
     val historyLabel = stringResource(R.string.history)
     val replayLabel = stringResource(R.string.replay)
     val queueLabel = stringResource(R.string.queue)
     val sharedLinkLabel = stringResource(R.string.shared_link)
     val openedFileLabel = stringResource(R.string.opened_file)
-    val tabs = remember(homeLabel, exploreLabel, radioLabel, libraryLabel, searchLabel) {
+    val tabs = remember(homeLabel, exploreLabel, radioLabel, libraryLabel, searchLabel, localMusicLabel) {
         listOf(
             BottomTab(homeLabel, BitChordIcons.Home),
             BottomTab(exploreLabel, BitChordIcons.TabExplore),
             BottomTab(radioLabel, BitChordIcons.TabRadio),
             BottomTab(libraryLabel, BitChordIcons.TabLibrary),
             BottomTab(searchLabel, BitChordIcons.TabSearch),
+            // This fork: Local Music straight from the bar, no Library detour.
+            BottomTab(localMusicLabel, Icons.Rounded.Folder),
         )
     }
 
@@ -2405,6 +2418,8 @@ private fun BitChordApp(
             if ((id == "local:all" || id == "local:downloads") && !LocalMediaRepository.hasStoragePermission(context)) {
                 mediaPermissionLauncher.launch(mediaPermission)
             }
+            // Library route: Local Music keeps every tab, as upstream.
+            if (id == "local:all") localMusicFromTile = false
             // Opened from a shelf's "Show all" page, it stacks over the grid
             // exactly as one opened from the Library tab stacks over that, so
             // back from the release lands on the grid rather than skipping
@@ -2766,6 +2781,7 @@ private fun BitChordApp(
             // the parameter.
             menuOpen = { songActions != null && menuFromPlayer && songMenuOrigin == null },
             onLiveCanvasChanged = { playerLiveCanvas = it },
+            onLyricsImmersiveChange = { lyricsImmersive = it },
             isPlaying = player.isPlaying,
             isLoading = playPauseBusy,
             position = player.position,
@@ -3079,7 +3095,17 @@ private fun BitChordApp(
     val canGoBack = navigator.entries.isNotEmpty() || detailStack.isNotEmpty() ||
         selectedMoodGenre != null || selectedTab != TAB_HOME
     val goBack: () -> Unit = {
-        if (!navigator.pop() && !viewModel.closeMoodGenre()) selectedTab = TAB_HOME
+        // Back from the tile's Local Music page: the tile is a tab, so
+        // leaving its page lands on Home rather than on an empty tab.
+        if (selectedTab == TAB_LOCAL && localMusicFromTile &&
+            detailStack.lastOrNull()?.browseId == "local:all" && detailStack.size == 1
+        ) {
+            navigator.clear()
+            localMusicFromTile = false
+            selectedTab = TAB_HOME
+        } else if (!navigator.pop() && !viewModel.closeMoodGenre()) {
+            selectedTab = TAB_HOME
+        }
     }
 
     Box(
@@ -3516,7 +3542,12 @@ private fun BitChordApp(
                                         },
                                         onDownload = if (isCache) downloadFromCache else null,
                                         onRemoveFromCache = if (isCache) removeFromCache else null,
-                                        tabs = if (isDevice) LocalFolderTab.DEVICE else LocalFolderTab.BASIC,
+                                        tabs = when {
+                                            // From the bottom-bar tile: Songs + Folders only.
+                                            isDevice && localMusicFromTile -> LocalFolderTab.SONGS_FOLDERS
+                                            isDevice -> LocalFolderTab.DEVICE
+                                            else -> LocalFolderTab.BASIC
+                                        },
                                         playlists = if (isDevice) offlinePlaylistGroups else emptyList(),
                                         onCreatePlaylist = if (isDevice) ({ creatingOfflinePlaylist = true }) else null,
                                     )
@@ -4519,6 +4550,21 @@ private fun BitChordApp(
                             viewModel.onQueryChange("")
                             searchFocusRequested = true
                         }
+                        // The Local Music tile opens the device folder page
+                        // directly — the same page the Library route opens,
+                        // but flagged so it offers Songs + Folders only.
+                        if (index == TAB_LOCAL) {
+                            localMusicFromTile = true
+                            if (!LocalMediaRepository.hasStoragePermission(context)) {
+                                mediaPermissionLauncher.launch(mediaPermission)
+                            }
+                            viewModel.openDetail(
+                                browseId = "local:all",
+                                title = localMusicLabel,
+                                subtitle = audioFilesLabel,
+                                thumbnailUrl = null,
+                            )
+                        }
                     }
 
                     val haptics = rememberHaptics()
@@ -4537,7 +4583,10 @@ private fun BitChordApp(
                     }
 
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
-                    if (glassActive) Column(
+                    // Lyrics fullscreen idle: no bottom bar at all, only words.
+                    if (lyricsImmersive) {
+                        // Nothing: the bar returns with the player's chrome.
+                    } else if (glassActive) Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .widthIn(max = FLOATING_BAR_MAX_WIDTH)
@@ -6810,6 +6859,7 @@ private const val TAB_EXPLORE = 1
 private const val TAB_RADIO = 2
 private const val TAB_LIBRARY = 3
 private const val TAB_SEARCH = 4
+private const val TAB_LOCAL = 5
 
 /**
  * Smoothly scroll a LazyList back to the top with eased deceleration.
