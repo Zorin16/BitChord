@@ -298,6 +298,9 @@ val newPipeExtractorStripped = tasks.register<org.gradle.api.tasks.bundling.Jar>
 
 dependencies {
     implementation(project(":shared"))
+    // ID3 read/write for embedding lyrics/poster into local MP3 files
+    // (ported TagEmbedder; FLAC/OGG/Opus/M4A/WAV use manual writers).
+    implementation("com.mpatric:mp3agic:0.9.1")
     implementation(project(":sharedUi"))
 
     // ---- Compose (Material 3) ----

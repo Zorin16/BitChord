@@ -271,7 +271,10 @@ import com.music.bitchord.ui.components.LongPressOrigin
 import com.music.bitchord.ui.components.MenuAnchor
 import com.music.bitchord.ui.components.menuAnchor
 import com.music.bitchord.ui.components.IosMenuPopover
+import com.music.bitchord.ui.components.LyricsEmbedDialog
+import com.music.bitchord.ui.components.PosterEmbedDialog
 import com.music.bitchord.ui.components.SongActionsMenu
+import com.music.bitchord.ui.components.localFileUri
 import com.music.bitchord.ui.components.HeldContextMenu
 import com.music.bitchord.ui.components.HeldItem
 import androidx.media3.session.MediaController
@@ -757,6 +760,8 @@ private fun BitChordApp(
     var showSpotifyLogin by remember { mutableStateOf(false) }
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
+    var embedLyricsTarget by remember { mutableStateOf<Song?>(null) }
+    var embedPosterTarget by remember { mutableStateOf<Song?>(null) }
     var showLyricsOffset by remember { mutableStateOf(false) }
     /**
      * Whether the track menu that is up was opened from the player.
@@ -5115,6 +5120,44 @@ private fun BitChordApp(
                     }
                 } else {
                     null
+                },
+                // Local files only: search + embed lyrics/poster into the file.
+                onFindLyricsEmbed = if (song.localFileUri() != null) {
+                    {
+                        songActions = null
+                        embedLyricsTarget = song
+                    }
+                } else {
+                    null
+                },
+                onFindPosterEmbed = if (song.localFileUri() != null) {
+                    {
+                        songActions = null
+                        embedPosterTarget = song
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+        embedLyricsTarget?.let { target ->
+            LyricsEmbedDialog(
+                song = target,
+                onDismiss = { embedLyricsTarget = null },
+                onEmbedded = {
+                    // Refresh the local page so new lyrics/poster show.
+                    detail?.browseId?.takeIf { it.startsWith("local:") }
+                        ?.let { viewModel.reloadLocalDetail(it) }
+                },
+            )
+        }
+        embedPosterTarget?.let { target ->
+            PosterEmbedDialog(
+                song = target,
+                onDismiss = { embedPosterTarget = null },
+                onEmbedded = {
+                    detail?.browseId?.takeIf { it.startsWith("local:") }
+                        ?.let { viewModel.reloadLocalDetail(it) }
                 },
             )
         }

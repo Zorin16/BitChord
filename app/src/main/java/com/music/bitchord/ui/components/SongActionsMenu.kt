@@ -185,6 +185,12 @@ fun SongActionsMenu(
      */
     onAutomixOverview: (() -> Unit)? = null,
     /**
+     * Local files only (this fork): search lyrics / poster online and embed
+     * the picked result into the file. Null hides the rows.
+     */
+    onFindLyricsEmbed: (() -> Unit)? = null,
+    onFindPosterEmbed: (() -> Unit)? = null,
+    /**
      * True while a lookup for this track's album/artist ids is still in
      * flight, so it isn't yet known whether "Open album" and "Open artist"
      * belong on this menu at all. Only the player ever opens a menu before
@@ -357,6 +363,22 @@ fun SongActionsMenu(
             )
         }
         DownloadRow(song, palette, isOffline, onDownload)
+        onFindLyricsEmbed?.let {
+            ActionRow(
+                icon = SfIcons.MusicNote,
+                label = stringResource(R.string.find_lyrics_embed),
+                accent = palette.accent,
+                onClick = it,
+            )
+        }
+        onFindPosterEmbed?.let {
+            ActionRow(
+                icon = SfIcons.Album,
+                label = stringResource(R.string.find_poster_embed),
+                accent = palette.accent,
+                onClick = it,
+            )
+        }
         onRemoveFromCache?.let {
             ActionRow(
                 icon = SfIcons.Trash,
