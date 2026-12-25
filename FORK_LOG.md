@@ -94,3 +94,33 @@ Loda's feature list, built in batches with a green compile after each:
 - Fresh separate install: data/settings are separate from the
   official app, and the v1.13 fork build (old package id) cannot
   OTA into this package id.
+
+## Batch 6 — device-test fixes (v1.13.2)
+Loda tested v1.13.1 alongside the official app; lyrics search and
+romanized fullscreen worked. His feedback, fixed:
+- Local Music tile switch jerked beside the other tabs: its page is a
+  detail page in the stack, so it got the pushed-page crossfade
+  through a dim frame. It now gets the tab treatment both ways (bar
+  pill movement, page swap outright), matching Home/Explore/Radio/
+  Library/Search exactly.
+- Song no longer stops while searching/previewing lyrics or poster.
+  Playback pauses only around the actual embed/undo file write, only
+  when that file is the one playing, and resumes after (including
+  after the scoped-storage consent retry). A failed write no longer
+  leaves the Embed button stuck on "Embedding".
+- Animations on everything the fork added, in the app's 180/300ms
+  style: embed dialogs fade/rise/scale in and fade out, results and
+  poster candidates animate in, lyrics preview rises in, poster
+  preview crossfades, Songs/Folders rows animate on tab switch, and
+  the bottom bar fades/slides down with the lyrics chrome instead of
+  vanishing.
+- Embed dialogs were transparent over bright album art with dark
+  text (unreadable in his screenshot): now an opaque surface with
+  on-surface text, result cards, and readable source/type badges.
+- Lyrics fullscreen also auto-hides the system status bar
+  (clock/notifications/battery) and navigation buttons (immersive,
+  transient-by-swipe), restored on touch/exit/dispose. Only in
+  lyrics fullscreen, not app-wide.
+- App label is now "BitChord ++" (package unchanged
+  com.zaynstark.bitchord, so this OTAs over v1.13.1 keeping data).
+- Version 1.13.2 (51), same stable signing key.

@@ -14,6 +14,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +36,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,6 +51,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -93,29 +107,52 @@ fun Song.localFileUri(): String? =
 @Composable
 private fun rememberEmbedRunner(
     onSuccess: () -> Unit,
+    onFinished: () -> Unit = {},
+    pauseForWrite: () -> () -> Unit = { {} },
 ): (suspend () -> TagWriteResult) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<(suspend () -> TagWriteResult)?>(null) }
+
+    // Searching and previewing never stop the song. Playback is paused
+    // only for the file write itself (embed/undo of the playing file),
+    // and resumed straight after — including after the consent retry.
+    suspend fun runWrite(action: suspend () -> TagWriteResult): TagWriteResult {
+        val resume = pauseForWrite()
+        return try {
+            action()
+        } finally {
+            resume()
+        }
+    }
+
     val consentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
         val retry = pending
         pending = null
         if (result.resultCode == Activity.RESULT_OK && retry != null) {
-            scope.launch { report(context, retry(), onSuccess) }
+            scope.launch {
+                report(context, runWrite(retry), onSuccess)
+                onFinished()
+            }
+        } else {
+            onFinished()
         }
     }
     return { action ->
         scope.launch {
-            when (val result = action()) {
+            when (val result = runWrite(action)) {
                 is TagWriteResult.NeedsWriteConsent -> {
                     pending = action
                     consentLauncher.launch(
                         IntentSenderRequest.Builder(result.intentSender).build(),
                     )
                 }
-                else -> report(context, result, onSuccess)
+                else -> {
+                    report(context, result, onSuccess)
+                    onFinished()
+                }
             }
         }
     }
@@ -143,34 +180,67 @@ private fun EmbedDialogShell(
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Animated in and out like the app's other dialogs (180ms fade with
+    // a slight rise/scale), instead of appearing and vanishing outright.
+    var visible by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { visible = true }
+    LaunchedEffect(leaving) {
+        if (leaving) {
+            visible = false
+            kotlinx.coroutines.delay(180)
+            onDismiss()
+        }
+    }
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { leaving = true },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(180)) +
+                slideInVertically(tween(180)) { it / 24 } +
+                scaleIn(tween(180), initialScale = 0.98f),
+            exit = fadeOut(tween(180)),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.cancel))
+            // A proper opaque surface, like every other dialog in the
+            // app: text over bright album art was unreadable when this
+            // floated transparent over the player.
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .animateContentSize(tween(180))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(onClick = { leaving = true }) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.embed_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    content()
                 }
             }
-            Text(
-                text = stringResource(R.string.embed_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            content()
         }
     }
 }
@@ -181,6 +251,7 @@ fun LyricsEmbedDialog(
     song: Song,
     onDismiss: () -> Unit,
     onEmbedded: () -> Unit,
+    pauseForWrite: () -> () -> Unit = { {} },
 ) {
     val context = LocalContext.current
     val uri = song.localFileUri()
@@ -222,17 +293,23 @@ fun LyricsEmbedDialog(
         loading = false
     }
 
-    val runEmbed = rememberEmbedRunner {
-        embedding = false
-        embedded = true
-        Toast.makeText(context, R.string.lyrics_embedded, Toast.LENGTH_SHORT).show()
-        onEmbedded()
-    }
-    val runUndo = rememberEmbedRunner {
-        embedded = false
-        Toast.makeText(context, R.string.embed_undone, Toast.LENGTH_SHORT).show()
-        onEmbedded()
-    }
+    val runEmbed = rememberEmbedRunner(
+        onSuccess = {
+            embedded = true
+            Toast.makeText(context, R.string.lyrics_embedded, Toast.LENGTH_SHORT).show()
+            onEmbedded()
+        },
+        onFinished = { embedding = false },
+        pauseForWrite = pauseForWrite,
+    )
+    val runUndo = rememberEmbedRunner(
+        onSuccess = {
+            embedded = false
+            Toast.makeText(context, R.string.embed_undone, Toast.LENGTH_SHORT).show()
+            onEmbedded()
+        },
+        pauseForWrite = pauseForWrite,
+    )
 
     EmbedDialogShell(
         title = stringResource(R.string.find_lyrics_embed),
@@ -241,6 +318,7 @@ fun LyricsEmbedDialog(
         Text(
             text = "${song.title} — ${song.artist}",
             style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -268,13 +346,30 @@ fun LyricsEmbedDialog(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(180))
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                                     .clickable { selected = result }
-                                    .padding(vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                             ) {
-                                Text(
-                                    text = "${result.source.label} · $badge",
-                                    style = MaterialTheme.typography.titleSmall,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = result.source.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier
+                                            .clip(MaterialTheme.shapes.small)
+                                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = result.lines
                                         .filter { it.text.isNotBlank() }
@@ -292,6 +387,12 @@ fun LyricsEmbedDialog(
             }
             else -> {
                 val result = selected!!
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn(tween(180)) +
+                        slideInVertically(tween(180)) { it / 24 },
+                ) {
+                Column {
                 Text(
                     text = result.source.label,
                     style = MaterialTheme.typography.titleSmall,
@@ -304,6 +405,7 @@ fun LyricsEmbedDialog(
                     Text(
                         text = result.lines.joinToString("\n") { it.text },
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Row {
@@ -335,6 +437,8 @@ fun LyricsEmbedDialog(
                         )
                     }
                 }
+                }
+                }
             }
         }
     }
@@ -346,6 +450,7 @@ fun PosterEmbedDialog(
     song: Song,
     onDismiss: () -> Unit,
     onEmbedded: () -> Unit,
+    pauseForWrite: () -> () -> Unit = { {} },
 ) {
     val context = LocalContext.current
     val uri = song.localFileUri()
@@ -369,17 +474,23 @@ fun PosterEmbedDialog(
         loading = false
     }
 
-    val runEmbed = rememberEmbedRunner {
-        embedding = false
-        embedded = true
-        Toast.makeText(context, R.string.poster_embedded, Toast.LENGTH_SHORT).show()
-        onEmbedded()
-    }
-    val runUndo = rememberEmbedRunner {
-        embedded = false
-        Toast.makeText(context, R.string.embed_undone, Toast.LENGTH_SHORT).show()
-        onEmbedded()
-    }
+    val runEmbed = rememberEmbedRunner(
+        onSuccess = {
+            embedded = true
+            Toast.makeText(context, R.string.poster_embedded, Toast.LENGTH_SHORT).show()
+            onEmbedded()
+        },
+        onFinished = { embedding = false },
+        pauseForWrite = pauseForWrite,
+    )
+    val runUndo = rememberEmbedRunner(
+        onSuccess = {
+            embedded = false
+            Toast.makeText(context, R.string.embed_undone, Toast.LENGTH_SHORT).show()
+            onEmbedded()
+        },
+        pauseForWrite = pauseForWrite,
+    )
     val scope = rememberCoroutineScope()
 
     EmbedDialogShell(
@@ -417,7 +528,9 @@ fun PosterEmbedDialog(
                     ) {
                         items(candidates, key = { it.fullUrl }) { candidate ->
                             Column(
-                                modifier = Modifier.clickable { selected = candidate },
+                                modifier = Modifier
+                                    .animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(180))
+                                    .clickable { selected = candidate },
                             ) {
                                 AsyncImage(
                                     model = candidate.thumbnailUrl,
@@ -431,6 +544,7 @@ fun PosterEmbedDialog(
                                 Text(
                                     text = candidate.source,
                                     style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                 )
                             }
@@ -450,8 +564,15 @@ fun PosterEmbedDialog(
             }
             else -> {
                 val candidate = selected!!
+                AnimatedContent(
+                    targetState = candidate.fullUrl,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(180))
+                    },
+                    label = "posterPreview",
+                ) { url ->
                 AsyncImage(
-                    model = candidate.fullUrl,
+                    model = url,
                     contentDescription = candidate.title,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -459,6 +580,7 @@ fun PosterEmbedDialog(
                         .heightIn(max = 420.dp)
                         .clip(MaterialTheme.shapes.large),
                 )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = listOf(candidate.title, candidate.artist, candidate.source)

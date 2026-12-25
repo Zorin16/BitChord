@@ -1,5 +1,6 @@
 package com.music.bitchord.ui.screens
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -357,6 +358,9 @@ internal fun LazyListScope.localFolderItems(
         } else {
             itemsIndexed(songs, key = { index, song -> "song-${song.videoId}-$index" }) { index, song ->
                 SongRow(
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(180), fadeOutSpec = tween(180),
+                    ),
                     song = song,
                     selected = song.videoId in state.selectedIds,
                     isCurrent = isCurrentRow(song),
@@ -385,7 +389,14 @@ internal fun LazyListScope.localFolderItems(
             }
         } else {
             items(groups, key = { it.browseId }) { group ->
-                ArtistRow(group, palette, onClick = { groupClick(group) }, onLongPress = { groupHold(group) })
+                ArtistRow(
+                    group, palette,
+                    onClick = { groupClick(group) },
+                    onLongPress = { groupHold(group) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(180), fadeOutSpec = tween(180),
+                    ),
+                )
                 FolderDivider(palette)
             }
         }
@@ -403,6 +414,9 @@ internal fun LazyListScope.localFolderItems(
         } else {
             items(groups, key = { it.browseId }) { group ->
                 AlbumRow(
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(180), fadeOutSpec = tween(180),
+                    ),
                     group = group,
                     palette = palette,
                     selected = group.browseId in state.selectedGroups,
@@ -475,6 +489,7 @@ private fun <T> LazyListScope.gridRows(
     items(rows.size, key = { "grid-$it-${key(rows[it].first())}" }) { row ->
         Row(
             modifier = Modifier
+                .animateItem(fadeInSpec = tween(180), fadeOutSpec = tween(180))
                 .fillMaxWidth()
                 .padding(horizontal = PAGE_GUTTER)
                 .padding(bottom = 16.dp),
@@ -588,9 +603,10 @@ private fun ArtistRow(
     palette: ArtworkPalette,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .longPressMenuClickable(
                 onClick = onClick,
@@ -744,11 +760,12 @@ private fun AlbumRow(
     selected: Boolean,
     onClick: (LocalGroup) -> Unit,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val art = group.coverArt()
     val shape = RoundedCornerShape(8.dp)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .background(selectionFill(selected))
             .longPressMenuClickable(

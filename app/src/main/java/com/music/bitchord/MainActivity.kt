@@ -18,12 +18,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -625,6 +629,34 @@ private fun BitChordApp(
     // Lyrics fullscreen idle state from the player: while true, the bottom
     // bar stands down too, so only the words remain.
     var lyricsImmersive by remember { mutableStateOf(false) }
+    // Lyrics fullscreen also stands the system bars down — status bar
+    // (clock/notifications/battery) and navigation buttons — with the
+    // header and bottom bar, so only the words remain. Touch reveals
+    // the player's chrome, which flips this back and restores them;
+    // leaving lyrics/player does the same via the dispose below.
+    val immersiveView = LocalView.current
+    LaunchedEffect(lyricsImmersive, immersiveView) {
+        val window = (immersiveView.context as? android.app.Activity)?.window
+        if (window != null && !immersiveView.isInEditMode) {
+            val controller = WindowCompat.getInsetsController(window, immersiveView)
+            if (lyricsImmersive) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    DisposableEffect(immersiveView) {
+        onDispose {
+            val window = (immersiveView.context as? android.app.Activity)?.window
+            if (window != null && !immersiveView.isInEditMode) {
+                WindowCompat.getInsetsController(window, immersiveView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
         if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
@@ -3225,7 +3257,18 @@ private fun BitChordApp(
                         transitionSpec = {
                             val initial = initialState
                             val target = targetState
-                            val tabSwap = initial is AppDestination.Tab && target is AppDestination.Tab
+                            // The Local Music tile's page is a detail page in
+                            // the stack, but to the listener it is a tab:
+                            // swapping to or from it gets the tab treatment
+                            // (bar pill movement, page swap outright), not
+                            // the pushed-page crossfade through a dim frame
+                            // that made it jerk beside the other tabs.
+                            fun AppDestination.isLocalTilePage() =
+                                this is AppDestination.Release &&
+                                    browseId == "local:all" && localMusicFromTile
+                            val tabSwap = (initial is AppDestination.Tab && target is AppDestination.Tab) ||
+                                (initial.isLocalTilePage() && target is AppDestination.Tab) ||
+                                (target.isLocalTilePage() && initial is AppDestination.Tab)
                             val libraryTab = AppDestination.Tab(TAB_LIBRARY)
                             fun AppDestination.isShowAll() =
                                 (this as? AppDestination.Route)?.entry?.route is AppRoute.LibraryShowAll
@@ -4607,12 +4650,27 @@ private fun BitChordApp(
                     }
 
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
-                    // Lyrics fullscreen idle: no bottom bar at all, only words.
-                    if (lyricsImmersive) {
-                        // Nothing: the bar returns with the player's chrome.
-                    } else if (glassActive) Column(
+                    // Lyrics fullscreen idle: the bottom bar stands down
+                    // with the rest of the chrome — animated, matching the
+                    // header fade, never a hard cut. (Manual alpha/offset:
+                    // AnimatedVisibility's scope extensions clash with the
+                    // tablet Row this sits in.)
+                    val barAlpha by animateFloatAsState(
+                        targetValue = if (lyricsImmersive) 0f else 1f,
+                        animationSpec = tween(300),
+                        label = "lyricsBarAlpha",
+                    )
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .graphicsLayer {
+                                alpha = barAlpha
+                                translationY = (1f - barAlpha) * size.height / 2
+                            },
+                    ) {
+                    if (barAlpha > 0.01f) {
+                    if (glassActive) Column(
+                        modifier = Modifier
                             .widthIn(max = FLOATING_BAR_MAX_WIDTH)
                             .fillMaxWidth()
                             .onSizeChanged { floatingBarsHeight.intValue = it.height },
@@ -4652,7 +4710,6 @@ private fun BitChordApp(
                         )
                     } else Column(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
                             // Capped and centred rather than run to the page's edges
                             // — see [FLOATING_BAR_MAX_WIDTH]. It sits on the Column
                             // rather than on each bar so the two are held to the same
@@ -4698,6 +4755,8 @@ private fun BitChordApp(
                             onTabSelected = onTabSelected,
                             onActiveTabTap = onActiveTabTap,
                         )
+                    }
+                    }
                     }
                 }
 
@@ -5144,10 +5203,9 @@ private fun BitChordApp(
                 // Local files only: search + embed lyrics/poster into the file.
                 onFindLyricsEmbed = if (song.localFileUri() != null) {
                     {
+                        // Searching/previewing never stops the song; the
+                        // dialog pauses only around the actual file write.
                         songActions = null
-                        if (player.song?.localFileUri() == song.localFileUri()) {
-                            controller?.pause()
-                        }
                         embedLyricsTarget = song
                     }
                 } else {
@@ -5156,9 +5214,6 @@ private fun BitChordApp(
                 onFindPosterEmbed = if (song.localFileUri() != null) {
                     {
                         songActions = null
-                        if (player.song?.localFileUri() == song.localFileUri()) {
-                            controller?.pause()
-                        }
                         embedPosterTarget = song
                     }
                 } else {
@@ -5170,6 +5225,16 @@ private fun BitChordApp(
             LyricsEmbedDialog(
                 song = target,
                 onDismiss = { embedLyricsTarget = null },
+                pauseForWrite = {
+                    // Only the write pauses, and only if this file is the
+                    // one playing; resume afterwards if it was playing.
+                    val c = controller
+                    val wasPlaying = c?.playWhenReady == true &&
+                        player.song?.localFileUri() == target.localFileUri()
+                    if (wasPlaying) c?.pause()
+                    ({ if (wasPlaying) c?.play() })
+                },
+
                 onEmbedded = {
                     // The albumart URI is identical before/after an embed,
                     // so drop Coil's cached copy or the old poster sticks.
@@ -5188,6 +5253,16 @@ private fun BitChordApp(
             PosterEmbedDialog(
                 song = target,
                 onDismiss = { embedPosterTarget = null },
+                pauseForWrite = {
+                    // Only the write pauses, and only if this file is the
+                    // one playing; resume afterwards if it was playing.
+                    val c = controller
+                    val wasPlaying = c?.playWhenReady == true &&
+                        player.song?.localFileUri() == target.localFileUri()
+                    if (wasPlaying) c?.pause()
+                    ({ if (wasPlaying) c?.play() })
+                },
+
                 onEmbedded = {
                     // The albumart URI is identical before/after an embed,
                     // so drop Coil's cached copy or the old poster sticks.
