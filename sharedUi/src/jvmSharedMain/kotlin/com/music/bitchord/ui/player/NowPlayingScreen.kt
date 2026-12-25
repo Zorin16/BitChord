@@ -1604,6 +1604,13 @@ fun NowPlayingScreen(
         animationSpec = tween(durationMillis = 300),
         label = "lyricsChromeAlpha",
     )
+    // The lyrics viewport grows into the header's space as it fades, so
+    // fullscreen is words edge to edge rather than words under a blank band.
+    val lyricsTopPad by animateDpAsState(
+        targetValue = if (lyricsImmersive) 0.dp else HEADER_HEIGHT,
+        animationSpec = tween(durationMillis = 300),
+        label = "lyricsTopPad",
+    )
     LaunchedEffect(lyricsImmersive) { onLyricsImmersiveChange(lyricsImmersive) }
     DisposableEffect(Unit) { onDispose { onLyricsImmersiveChange(false) } }
     // How collapsed the sleeve is, whichever surface asked for it — one 420ms
@@ -4652,7 +4659,7 @@ fun NowPlayingScreen(
                                     reduceMotion = lyricsTranslation.reduceMotion,
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(top = HEADER_HEIGHT)
+                                        .padding(top = lyricsTopPad)
                                         // Keep the prepared list measured but completely
                                         // outside hit-testing/drawing until it is needed.
                                         .offset {

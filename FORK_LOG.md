@@ -70,3 +70,14 @@ Loda's feature list, built in batches with a green compile after each:
   `BitChord-v<version>.apk`), tag `v<version>`.
 - Publishing the first release needs GitHub push/release access from
   this machine (no `gh` auth here at build time) — see delivery notes.
+
+## Batch 4 — review fixes
+- Glass nav bar: collapsed standalone circle stays Search (the Local
+  tile appended after it no longer steals that spot).
+- Process-death restore onto the Local tile reopens its page instead
+  of showing Library under a Local highlight.
+- Lyrics fullscreen: viewport grows into the faded header's space.
+- Embedded lyrics now read back from OGG/Opus (Vorbis comment) and
+  WAV (`id3 ` chunk), matching what embed writes.
+- Poster embed busts Coil's cached albumart (same URI before/after);
+  embedding the currently-playing file pauses playback first.

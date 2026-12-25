@@ -142,6 +142,10 @@ object EmbeddedLyrics {
             head.startsWith(MATROSKA_MAGIC) -> matroska(head)
             head.isMp4() -> mp4(head)
             head.startsWith(ID3_MAGIC) -> id3(head)
+            // Fork embed writes OGG/Opus and WAV too; read them back so an
+            // embedded lyric shows offline instead of refetching.
+            head.startsWith(OGG_MAGIC) -> ogg(head)
+            head.startsWith(RIFF_MAGIC) -> wav(head)
             else -> null
         }
         return found?.takeIf { it.isNotBlank() }
@@ -483,6 +487,43 @@ object EmbeddedLyrics {
         return v
     }
 
+    /**
+     * Vorbis/Opus comment packet inside Ogg pages. The packet may be split
+     * across pages; the head read is 8 MB and comment packets sit at the
+     * front, so scanning for the packet marker and parsing the comment
+     * structure from there is enough — page framing bytes inside a split
+     * packet would corrupt a huge lyric, which then reads as no lyrics.
+     */
+    private fun ogg(bytes: ByteArray): String? {
+        for (marker in listOf(VORBIS_COMMENT_MARKER, OPUS_TAGS_MARKER)) {
+            val at = bytes.indexOf(marker, 0, minOf(bytes.size, 1 shl 20)) ?: continue
+            val start = at + marker.size
+            vorbisComment(bytes, start, bytes.size)?.let { return it }
+        }
+        return null
+    }
+
+    /** WAV: lyrics live in an `id3 ` chunk holding a plain ID3v2 tag. */
+    private fun wav(bytes: ByteArray): String? {
+        if (bytes.size < 12) return null
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            val size = (bytes[pos + 4].toLong() and 0xFF) or
+                ((bytes[pos + 5].toLong() and 0xFF) shl 8) or
+                ((bytes[pos + 6].toLong() and 0xFF) shl 16) or
+                ((bytes[pos + 7].toLong() and 0xFF) shl 24)
+            val start = pos + 8
+            if (size < 0 || start + size > bytes.size) return null
+            val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
+            if (id == "id3 " || id == "ID3 ") {
+                return id3(bytes.copyOfRange(start, start + size.toInt()))
+            }
+            // Chunks are word-aligned.
+            pos = start + size.toInt() + (size.toInt() and 1)
+        }
+        return null
+    }
+
     private const val FLAC_VORBIS_COMMENT = 4
     private val FLAC_MAGIC = "fLaC".toByteArray(Charsets.US_ASCII)
     private val ID3_MAGIC = "ID3".toByteArray(Charsets.US_ASCII)
@@ -492,4 +533,8 @@ object EmbeddedLyrics {
     private val LYR_ATOM = byteArrayOf(0xA9.toByte()) + "lyr".toByteArray(Charsets.ISO_8859_1)
     private val ID_TAGNAME = byteArrayOf(0x45, 0xA3.toByte())
     private val ID_TAGSTRING = byteArrayOf(0x44, 0x87.toByte())
+    private val OGG_MAGIC = "OggS".toByteArray(Charsets.US_ASCII)
+    private val RIFF_MAGIC = "RIFF".toByteArray(Charsets.US_ASCII)
+    private val VORBIS_COMMENT_MARKER = byteArrayOf(0x03) + "vorbis".toByteArray(Charsets.US_ASCII)
+    private val OPUS_TAGS_MARKER = "OpusTags".toByteArray(Charsets.US_ASCII)
 }

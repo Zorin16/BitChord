@@ -271,6 +271,8 @@ import com.music.bitchord.ui.components.LongPressOrigin
 import com.music.bitchord.ui.components.MenuAnchor
 import com.music.bitchord.ui.components.menuAnchor
 import com.music.bitchord.ui.components.IosMenuPopover
+import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
 import com.music.bitchord.ui.components.LyricsEmbedDialog
 import com.music.bitchord.ui.components.PosterEmbedDialog
 import com.music.bitchord.ui.components.SongActionsMenu
@@ -626,6 +628,20 @@ private fun BitChordApp(
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
         if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
+    }
+    // Process death restores the selected tab but not the detail stack:
+    // landing on the Local tile with no page under it would show Library
+    // wearing a Local highlight. Reopen the tile's page once.
+    LaunchedEffect(Unit) {
+        if (selectedTab == TAB_LOCAL && viewModel.detailStack.value.isEmpty()) {
+            localMusicFromTile = true
+            viewModel.openDetail(
+                browseId = "local:all",
+                title = context.getString(R.string.local_music),
+                subtitle = context.getString(R.string.audio_files_on_device),
+                thumbnailUrl = null,
+            )
+        }
     }
     /**
      * Whether the player's sheet is up. The player is always a full-screen
@@ -1332,6 +1348,9 @@ private fun BitChordApp(
         TAB_EXPLORE -> if (selectedMoodGenre == null) exploreListState else moodGenreListState
         TAB_RADIO -> mixesListState
         TAB_LIBRARY -> libraryListState
+        // Local tile: its page is a detail page with its own scroll state;
+        // library's is the nearest harmless stand-in for top-bar shading.
+        TAB_LOCAL -> libraryListState
         else -> searchListState
     }
 
@@ -4605,6 +4624,7 @@ private fun BitChordApp(
                         // and the pair folds together on scroll. See [GlassNavBar].
                         GlassNavBar(
                             tabs = tabs,
+                            standaloneTabIndex = TAB_SEARCH,
                             selectedIndex = selectedTab,
                             onTabSelected = onTabSelected,
                             scrollConnection = navBarScroll,
@@ -5125,6 +5145,9 @@ private fun BitChordApp(
                 onFindLyricsEmbed = if (song.localFileUri() != null) {
                     {
                         songActions = null
+                        if (player.song?.localFileUri() == song.localFileUri()) {
+                            controller?.pause()
+                        }
                         embedLyricsTarget = song
                     }
                 } else {
@@ -5133,6 +5156,9 @@ private fun BitChordApp(
                 onFindPosterEmbed = if (song.localFileUri() != null) {
                     {
                         songActions = null
+                        if (player.song?.localFileUri() == song.localFileUri()) {
+                            controller?.pause()
+                        }
                         embedPosterTarget = song
                     }
                 } else {
@@ -5145,7 +5171,14 @@ private fun BitChordApp(
                 song = target,
                 onDismiss = { embedLyricsTarget = null },
                 onEmbedded = {
-                    // Refresh the local page so new lyrics/poster show.
+                    // The albumart URI is identical before/after an embed,
+                    // so drop Coil's cached copy or the old poster sticks.
+                    target.thumbnailUrl?.let { url ->
+                        SingletonImageLoader.get(context).let { loader ->
+                            loader.memoryCache?.remove(MemoryCache.Key(url))
+                            loader.diskCache?.remove(url)
+                        }
+                    }
                     detail?.browseId?.takeIf { it.startsWith("local:") }
                         ?.let { viewModel.reloadLocalDetail(it) }
                 },
@@ -5156,6 +5189,14 @@ private fun BitChordApp(
                 song = target,
                 onDismiss = { embedPosterTarget = null },
                 onEmbedded = {
+                    // The albumart URI is identical before/after an embed,
+                    // so drop Coil's cached copy or the old poster sticks.
+                    target.thumbnailUrl?.let { url ->
+                        SingletonImageLoader.get(context).let { loader ->
+                            loader.memoryCache?.remove(MemoryCache.Key(url))
+                            loader.diskCache?.remove(url)
+                        }
+                    }
                     detail?.browseId?.takeIf { it.startsWith("local:") }
                         ?.let { viewModel.reloadLocalDetail(it) }
                 },

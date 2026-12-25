@@ -116,6 +116,12 @@ fun GlassNavBar(
     /** Called when the user taps the currently active tab (scroll-to-top). */
     onActiveTabTap: () -> Unit = {},
     autoMixArtwork: (@Composable (String?, Modifier) -> Unit)? = null,
+    /**
+     * Which tab stands alone as its own circle when collapsed. Search, by
+     * design — not simply the last tab: this fork appends a Local Music
+     * tile after Search, and the glass shape still wants Search apart.
+     */
+    standaloneTabIndex: Int = tabs.lastIndex,
 ) {
     // Held for the same reason [tabs] is. The glass factory below closes over
     // this shape, and a fresh RoundedCornerShape each pass means a fresh factory
@@ -134,9 +140,8 @@ fun GlassNavBar(
     val currentOnTabSelected by rememberUpdatedState(onTabSelected)
 
     // Search is the odd one out when collapsed: a circle of its own at the end
-    // of the row. It is the last tab in BitChord's order, which is where the
-    // shape wants it anyway. Expanded, it is folded back into the pill.
-    val standaloneIndex = tabs.lastIndex
+    // of the row. Expanded, it is folded back into the pill.
+    val standaloneIndex = standaloneTabIndex
 
     // A factory, not a value — see the note in FloatingTabBar's header. Each of
     // the three surfaces gets its own glass modifier and so its own shape cache.
