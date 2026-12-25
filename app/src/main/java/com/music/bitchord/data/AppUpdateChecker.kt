@@ -78,12 +78,13 @@ object AppUpdateChecker {
     private var activeCall: Call? = null
 
     /**
-     * Where releases are published, from v1.12 on. Builds before v1.11.1 still
-     * ask the repo's old address, kushagrasinghx/BitChord, and reach these
-     * releases only through GitHub's redirect for a transferred repo, which
-     * lasts as long as no new repo takes that old name.
+     * Where this fork's releases are published. Upstream BitChord releases
+     * live at TeamBitChord/BitChord, but this build must only ever update
+     * from the fork (Zorin16/BitChord, by Zayn Stark): an upstream build is
+     * signed with a different key and does not carry this fork's features,
+     * so pointing here would strand or break the install.
      */
-    private const val RELEASE_REPO = "TeamBitChord/BitChord"
+    private const val RELEASE_REPO = "Zorin16/BitChord"
 
     private fun releasesUrl(repo: String) = "https://api.github.com/repos/$repo/releases"
     private fun latestReleaseUrl(repo: String) = "${releasesUrl(repo)}/latest"

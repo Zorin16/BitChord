@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.Wifi
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
+import com.music.bitchord.data.AppUpdateChecker
 import com.music.bitchord.data.lyrics.translationLanguageName
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +105,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -2380,6 +2382,21 @@ fun SettingsScreen(
         // The version line is the page's colophon, not a setting: it belongs to
         // the whole list, so it goes when the list is narrowed to a few rows.
         if (section == null && searchQuery.isBlank()) {
+        // Manual OTA check against this fork's GitHub releases; the same
+        // checker also runs once per launch and shows the update dialog.
+        SettingsRow(
+            title = stringResource(R.string.check_for_updates),
+            subtitle = "bitchord $version",
+            onClick = {
+                Toast.makeText(context, R.string.checking_for_updates, Toast.LENGTH_SHORT).show()
+                backupScope.launch {
+                    AppUpdateChecker.check()
+                    if (AppUpdateChecker.available.value == null) {
+                        Toast.makeText(context, R.string.no_update_found, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
         Text(
             text = buildAnnotatedString {
                 append("bitchord $version  ")

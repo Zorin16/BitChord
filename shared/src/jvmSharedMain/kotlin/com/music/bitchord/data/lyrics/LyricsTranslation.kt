@@ -263,7 +263,10 @@ object LyricsTranslation {
                 group.map { batch -> async { requestRomanizationBatch(batch, target) } }.awaitAll()
             }
         }
-        if (answers.any { it == null }) return RomanizationResult.Unavailable
+        // Online could not answer (no internet, timeout, bad response):
+        // fall back to local romanization of the saved lyrics. The online
+        // path above is unchanged and always runs first when reachable.
+        if (answers.any { it == null }) return offlineRomanize(lines, slots)
         val complete = answers.filterNotNull()
         val source = complete
             .groupBy { canonicalLanguage(it.sourceLanguage) }
@@ -271,12 +274,12 @@ object LyricsTranslation {
             ?.key
             .orEmpty()
         val romanized = complete.flatMap { it.translations }
-        if (source.isBlank() || romanized.size != slots.size) return RomanizationResult.Unavailable
+        if (source.isBlank() || romanized.size != slots.size) return offlineRomanize(lines, slots)
         if (unchangedWeight(slots, romanized) == slots.sumOf { it.text.length }) {
             // Non-Latin input reached this point, so an unchanged response is
             // an unsupported/failed romanization rather than an already-Latin
             // lyric. The fast all-Latin check above handles the real no-op case.
-            return RomanizationResult.Unavailable
+            return offlineRomanize(lines, slots)
         }
 
         val entry = CachedTranslation(
@@ -289,6 +292,31 @@ object LyricsTranslation {
         return RomanizationResult.Romanized(
             lines = rebuild(lines, slots, romanized),
             sourceLanguage = source,
+            fromCache = false,
+        )
+    }
+
+    /**
+     * Offline fallback for [romanize]: local romanizers over the same slots,
+     * rebuilt through the same [rebuild] so timing behaviour matches the
+     * online result. Deliberately NOT cached under the online cache key —
+     * the next attempt retries Google first, so an online result always
+     * replaces this one once connectivity returns. Returns
+     * [RomanizationResult.Unavailable] when nothing could be romanized
+     * locally (e.g. pure Chinese), exactly as before this fallback existed.
+     */
+    private suspend fun offlineRomanize(
+        lines: List<LyricLine>,
+        slots: List<TextSlot>,
+    ): RomanizationResult {
+        val texts = withContext(Dispatchers.Default) {
+            slots.map { slot -> OfflineRomanizer.romanizeLine(slot.text) }
+        }
+        if (texts.all { it == null }) return RomanizationResult.Unavailable
+        val filled = slots.mapIndexed { index, slot -> texts[index] ?: slot.text }
+        return RomanizationResult.Romanized(
+            lines = rebuild(lines, slots, filled),
+            sourceLanguage = "und",
             fromCache = false,
         )
     }
