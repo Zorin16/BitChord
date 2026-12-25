@@ -58,6 +58,9 @@ android {
         }
         create("prod") {
             dimension = "env"
+            // Must match the phone prod applicationId: the watch app is
+            // embedded in / paired with the phone app by package name.
+            applicationId = "com.zaynstark.bitchord"
             resValue("string", "app_name", "BitChord")
         }
     }

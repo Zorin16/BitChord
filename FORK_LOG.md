@@ -81,3 +81,16 @@ Loda's feature list, built in batches with a green compile after each:
   WAV (`id3 ` chunk), matching what embed writes.
 - Poster embed busts Coil's cached albumart (same URI before/after);
   embedding the currently-playing file pauses playback first.
+
+## Batch 5 — side-by-side install (v1.13.1)
+- Loda asked only for alongside install with the official app.
+- prod applicationId com.music.bitchord -> com.zaynstark.bitchord
+  (phone + embedded wear app; dev flavor unchanged). Label stays
+  "BitChord". Manifest authorities already derive from
+  ${applicationId} (fileprovider/carart/androidx-startup) and code
+  uses context.packageName for them, so they follow automatically.
+  Custom intent-action strings stay as-is (explicit/internal use).
+- Version 1.13.1 (50). Same stable signing key as v1.13.
+- Fresh separate install: data/settings are separate from the
+  official app, and the v1.13 fork build (old package id) cannot
+  OTA into this package id.

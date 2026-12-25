@@ -149,7 +149,12 @@ android {
         }
         create("prod") {
             dimension = "env"
-            // Matches defaultConfig — this is the package already shipped/installed.
+            // Zayn Stark fork package: distinct from the official
+            // com.music.bitchord so this build installs alongside the
+            // official app instead of replacing it. App label stays
+            // "BitChord". Authorities in the manifest already derive
+            // from ${applicationId}, so they follow automatically.
+            applicationId = "com.zaynstark.bitchord"
         }
     }
 
