@@ -172,3 +172,22 @@ the download tagger already write LRC/enhanced LRC, so no writer
 change was needed. Fixture test with screenshot-shaped Arabic TTML
 (document, fragment, escaped) in EmbeddedLyricsTest.
 - Version 1.13.4 (53), same stable signing key, label "BitChord ++".
+
+## Batch 9 — share lyrics video audio offline (v1.13.5)
+Loda reported the Share lyrics video (up to 9 picked lines) has audio for
+online songs but is silent for offline, cached and downloaded songs. Root
+cause: the exporter only ever cut audio from the YouTube Opus
+(`shareOpusFor` -> YouTube search-match -> `AudioCache.opusShareSource`);
+the local file was never consulted, and when the match/opus failed offline
+it silently fell back to a silent video.
+Fix: audio candidates in order — the device file first (`song.localPath`,
+`song.localUri`, `Downloads.verifiedSavedUri`, `content://`/`file://`
+videoId) via `DefaultDataSource`, decoded and re-encoded to AAC by the
+Transformer (FLAC/Opus/MP3/M4A alike), then the existing cached/online
+Opus path unchanged; a candidate that fails falls through to the next.
+Synced lines with no usable audio now present exactly two choices in a
+dialog — "Share silent video" (proceeds with the Save/Share the user
+tapped, silent) or "Close" (cancels the whole share) — instead of
+producing a silent video behind their back; unsynced/clip-only silent
+video is unchanged.
+- Version 1.13.5 (54), same stable signing key, label "BitChord ++".

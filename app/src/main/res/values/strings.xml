@@ -871,6 +871,10 @@
     <string name="lyrics_share_apple_canvas" translatable="false">Apple</string>
     <string name="lyrics_share_spotify_canvas" translatable="false">Spotify</string>
     <string name="lyrics_share_show_logo">Show BitChord logo</string>
+    <string name="lyrics_share_no_audio_title">No audio for this video</string>
+    <string name="lyrics_share_no_audio">Couldn\'t read this song\'s audio. Share the video without sound, or close?</string>
+    <string name="lyrics_share_silent_anyway">Share silent video</string>
+    <string name="lyrics_share_close">Close</string>
     <string name="listening_shape">Your listening pattern</string>
     <string name="member_since">Member since</string>
     <string name="member_since_value">Member since %1$s</string>

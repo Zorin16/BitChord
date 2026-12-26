@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -26,6 +27,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.transformer.DefaultAssetLoaderFactory
 import androidx.media3.transformer.DefaultDecoderFactory
+import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.AudioCache
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.SearchFilter
@@ -133,14 +135,26 @@ internal fun shareTimeline(lines: List<LyricsShareLine>): ShareTimeline? {
  * little so white type stays legible — or else the player's backdrop, still.
  *
  * When the lines are synced the video is the song itself: the stretch of the
- * track the lines are sung over is cut from the song's YouTube Opus — see
- * [shareOpusFor] — and [painter] is asked for the card with each line lit as
- * the vocal reaches it; the cover loops underneath for as long as that takes.
- * If no Opus can be had the same video is made silent, and unsynced lyrics
- * get the card as it is, held for [MIN_LENGTH_MS].
+ * track the lines are sung over is cut from the song itself — the local or
+ * downloaded file first, then the cached/online YouTube Opus (see
+ * [shareAudioFor]) — and [painter] is asked for the card with each line lit
+ * as the vocal reaches it; the cover loops underneath for as long as that
+ * takes. Synced lines with no usable audio fail instead of silently making a
+ * silent video; unsynced lyrics get the card as it is, held for
+ * [MIN_LENGTH_MS].
  *
- * Returns the file in the share folder, or null when nothing could be exported.
+ * Returns the file in the share folder, or why nothing could be exported.
  */
+/** Outcome of [exportLyricsVideo]: the file, or why there is none. */
+internal sealed interface LyricsVideoExport {
+    class Done(val file: File) : LyricsVideoExport
+
+    /** Synced lines, but no audio source could be read — no silent video made. */
+    object AudioUnavailable : LyricsVideoExport
+
+    object Failed : LyricsVideoExport
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal suspend fun exportLyricsVideo(
     context: Context,
@@ -150,8 +164,10 @@ internal suspend fun exportLyricsVideo(
     painter: LyricsCardPainter,
     /** A story: Apple's 3:4 rendition crops to 9:16 with less lost than its square one. */
     portrait: Boolean,
+    /** The user chose a silent video after the audio could not be read. */
+    allowSilent: Boolean = false,
     onProgress: ((Int) -> Unit)? = null,
-): File? {
+): LyricsVideoExport {
     val folder = File(context.cacheDir, SHARE_FOLDER).apply { mkdirs() }
     val out = File(folder, VIDEO_FILE_NAME)
     val timeline = shareTimeline(request.lines)
@@ -170,7 +186,7 @@ internal suspend fun exportLyricsVideo(
                 file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 file
             }.getOrNull()
-        } ?: return null
+        } ?: return LyricsVideoExport.Failed
     } else {
         null
     }
@@ -178,13 +194,11 @@ internal suspend fun exportLyricsVideo(
         listOfNotNull(it.portraitUrl.takeIf { portrait }, it.url, it.fallbackUrl).distinct()
     }
 
-    // Looked up once: for an addon or JioSaavn row it is a YouTube search.
-    val opus = timeline?.let { shareOpusFor(request.song) }?.let { (factory, uri) ->
-        ShareAudio(factory, uri, timeline)
-    }
+    // Looked up once: local/downloaded file first, then cached/online Opus
+    // (for an addon or JioSaavn row that last step is a YouTube search).
+    val candidates = timeline?.let { shareAudioFor(context, request.song, it) }.orEmpty()
 
-    suspend fun attempt(withAudio: Boolean): Boolean {
-        val audio = if (withAudio) opus ?: return false else null
+    suspend fun attempt(audio: ShareAudio?): Boolean {
         if (backdrop != null) {
             val still = EditedMediaItem.Builder(
                 MediaItem.Builder()
@@ -217,8 +231,14 @@ internal suspend fun exportLyricsVideo(
         return false
     }
 
-    if (opus != null && attempt(withAudio = true)) return out
-    return if (attempt(withAudio = false)) out else null
+    for (candidate in candidates) {
+        if (attempt(candidate)) return LyricsVideoExport.Done(out)
+    }
+    // Synced lines promise the song itself; a silent video would only look
+    // broken, so the sheet asks first — share silent anyway, or close.
+    // Unsynced/clip-only stays silent as before.
+    if (timeline != null && !allowSilent) return LyricsVideoExport.AudioUnavailable
+    return if (attempt(null)) LyricsVideoExport.Done(out) else LyricsVideoExport.Failed
 }
 
 /** Scaled and cropped to fill the card's frame. */
@@ -303,18 +323,42 @@ private object SongAudio
 private class ShareAudio(val factory: DataSource.Factory, val uri: Uri, val timeline: ShareTimeline)
 
 /**
- * The song's YouTube Opus, whatever it is playing from right now.
+ * Where the share video's audio can be cut from, best first.
  *
- * A share is cut from the same rendition every time — the Opus YouTube serves
- * and the player fetches first — rather than from whichever stream playback
- * settled on: Direct Source Stream's addon file, JioSaavn, a lossless upgrade.
- * A YouTube track reads its own; an addon or JioSaavn row (and a file on the
- * device) is matched to its YouTube recording first, the way Automix's analysis
- * is, and has no audio when nothing matches. See [AudioCache.opusShareSource].
+ * The file on the device comes first — a local track's own file, or the copy
+ * Downloads saved — so offline, cached and downloaded songs share with their
+ * real audio and no network at all. The Transformer decodes it and re-encodes
+ * to AAC, so FLAC/Opus/MP3/M4A all work the same way. Only when there is no
+ * local file (or it cannot be read) does the old path run: the YouTube Opus,
+ * cache-first then online, matched by search for addon/JioSaavn rows. See
+ * [AudioCache.opusShareSource]. A candidate that fails to export falls
+ * through to the next.
  */
-private suspend fun shareOpusFor(song: Song): Pair<DataSource.Factory, Uri>? {
-    val id = youTubeIdOf(song) ?: return null
-    return AudioCache.opusShareSource(id)
+private suspend fun shareAudioFor(
+    context: Context,
+    song: Song,
+    timeline: ShareTimeline,
+): List<ShareAudio> {
+    val local = withContext(Dispatchers.IO) {
+        val uris = mutableListOf<Uri>()
+        song.localPath?.takeIf { it.isNotBlank() }?.let { path ->
+            File(path).takeIf { it.isFile }?.let { uris += Uri.fromFile(it) }
+        }
+        song.localUri?.takeIf { it.isNotBlank() }?.let { uris += Uri.parse(it) }
+        Downloads.verifiedSavedUri(song.videoId)?.let { uris += Uri.parse(it) }
+        song.videoId.takeIf { it.startsWith("content://") || it.startsWith("file://") }
+            ?.let { uris += Uri.parse(it) }
+        uris.distinct()
+    }
+    val candidates = local.map { ShareAudio(DefaultDataSource.Factory(context), it, timeline) }
+        .toMutableList()
+    val id = youTubeIdOf(song)
+    if (id != null) {
+        AudioCache.opusShareSource(id)?.let { (factory, uri) ->
+            candidates += ShareAudio(factory, uri, timeline)
+        }
+    }
+    return candidates
 }
 
 private suspend fun youTubeIdOf(song: Song): String? {

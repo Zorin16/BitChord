@@ -25,7 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,6 +104,11 @@ internal fun AndroidLyricsShareSheet(
 
     var image by remember(request) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(request) { mutableStateOf(false) }
+    // Synced lines but no readable audio: the user chooses — share the
+    // silent video anyway, or close the whole share. [pendingAction] is
+    // what they tapped (Save or Share) when the choice came up.
+    var audioChoice by remember(request) { mutableStateOf(false) }
+    var pendingAction by remember(request) { mutableStateOf<PendingShareAction?>(null) }
     var saved by remember(request) { mutableStateOf(false) }
     // The 9:16 story is what these are mostly made for, so it is where the
     // sheet opens; the card cut to its lines is one tap away.
@@ -149,6 +156,8 @@ internal fun AndroidLyricsShareSheet(
         image = null
         painter = null
         failed = false
+        audioChoice = false
+        pendingAction = null
         saved = false
         runCatching {
             val paint = lyricsCardPainter(context, request, story, showLogo, transparent = clip != null)
@@ -161,7 +170,7 @@ internal fun AndroidLyricsShareSheet(
     var exporting by remember(request) { mutableStateOf(false) }
     var exportProgress by remember(request) { mutableStateOf<Int?>(null) }
     var exported by remember(request) { mutableStateOf<Pair<Any, File>?>(null) }
-    suspend fun videoFile(): File? {
+    suspend fun videoFile(action: PendingShareAction, allowSilent: Boolean = false): File? {
         val look = listOf(clip, story, showLogo)
         exported?.takeIf { it.first == look && it.second.exists() }?.let { return it.second }
         exporting = true
@@ -170,9 +179,19 @@ internal fun AndroidLyricsShareSheet(
             // The export lays its own background — the clip, or the backdrop —
             // so the card it is handed is always the bare one.
             val overlay = lyricsCardPainter(context, request, story, showLogo, transparent = true)
-            exportLyricsVideo(context, request, clip, overlay, portrait = story) { progress ->
+            when (val result = exportLyricsVideo(
+                context, request, clip, overlay, portrait = story, allowSilent = allowSilent,
+            ) { progress ->
                 exportProgress = progress
-            }?.also { exported = look to it }
+            }) {
+                is LyricsVideoExport.Done -> result.file.also { exported = look to it }
+                LyricsVideoExport.AudioUnavailable -> {
+                    pendingAction = action
+                    audioChoice = true
+                    null
+                }
+                LyricsVideoExport.Failed -> null
+            }
         } finally {
             exporting = false
             exportProgress = null
@@ -324,6 +343,7 @@ internal fun AndroidLyricsShareSheet(
                 )
             }
 
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -352,11 +372,13 @@ internal fun AndroidLyricsShareSheet(
                         if (drawn != null) {
                             haptics.play(Haptic.Tap)
                             saved = false
+                            audioChoice = false
+        pendingAction = null
                             saving = true
                             scope.launch {
                                 val done = try {
                                     if (isVideo) {
-                                        val video = videoFile()
+                                        val video = videoFile(PendingShareAction.SAVE)
                                         video != null && saveVideoToGallery(context, video, request.song.title)
                                     } else {
                                         saveToGallery(context, drawn, request.song.title, LYRICS_FILE_PREFIX)
@@ -364,7 +386,7 @@ internal fun AndroidLyricsShareSheet(
                                 } finally {
                                     saving = false
                                 }
-                                if (!done) failed = true
+                                if (!done && !audioChoice) failed = true
                                 saved = done
                             }
                         }
@@ -387,14 +409,16 @@ internal fun AndroidLyricsShareSheet(
                         val drawn = image
                         if (drawn != null) {
                             haptics.play(Haptic.Tap)
+                            audioChoice = false
+        pendingAction = null
                             scope.launch {
                                 val send = if (isVideo) {
-                                    videoFile()?.let { shareVideoIntent(context, it) }
+                                    videoFile(PendingShareAction.SHARE)?.let { shareVideoIntent(context, it) }
                                 } else {
                                     cacheForSharing(context, drawn, LYRICS_FILE_NAME)?.let(::sendIntent)
                                 }
                                 if (send == null) {
-                                    failed = true
+                                    if (!audioChoice) failed = true
                                     saved = false
                                 } else {
                                     context.startActivity(
@@ -408,7 +432,68 @@ internal fun AndroidLyricsShareSheet(
             }
         }
     }
+
+    // All audio routes failed: exactly two choices, nothing shared silently
+    // behind the user's back.
+    if (audioChoice) {
+        AlertDialog(
+            onDismissRequest = { audioChoice = false },
+            title = { Text(stringResource(R.string.lyrics_share_no_audio_title)) },
+            text = { Text(stringResource(R.string.lyrics_share_no_audio)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptics.play(Haptic.Tap)
+                    audioChoice = false
+                    val action = pendingAction
+                    pendingAction = null
+                    scope.launch {
+                        when (action) {
+                            PendingShareAction.SAVE -> {
+                                saving = true
+                                val done = try {
+                                    val video = videoFile(PendingShareAction.SAVE, allowSilent = true)
+                                    video != null && saveVideoToGallery(context, video, request.song.title)
+                                } finally {
+                                    saving = false
+                                }
+                                if (!done) failed = true
+                                saved = done
+                            }
+                            PendingShareAction.SHARE -> {
+                                val send = videoFile(PendingShareAction.SHARE, allowSilent = true)
+                                    ?.let { shareVideoIntent(context, it) }
+                                if (send == null) {
+                                    failed = true
+                                    saved = false
+                                } else {
+                                    context.startActivity(
+                                        Intent.createChooser(send, context.getString(R.string.share_your_lyrics)),
+                                    )
+                                }
+                            }
+                            null -> Unit
+                        }
+                    }
+                }) {
+                    Text(stringResource(R.string.lyrics_share_silent_anyway))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    haptics.play(Haptic.Tap)
+                    audioChoice = false
+                    pendingAction = null
+                    onDismiss()
+                }) {
+                    Text(stringResource(R.string.lyrics_share_close))
+                }
+            },
+        )
+    }
 }
+
+/** What the user tapped when the no-audio choice came up. */
+private enum class PendingShareAction { SAVE, SHARE }
 
 /**
  * Two names, deliberately not the Replay's.
