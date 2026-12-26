@@ -82,11 +82,21 @@ object EmbeddedLyrics {
      * MP3's `USLT` usually holds (#1020). Null when there is nothing to show.
      */
     internal fun linesOf(raw: String): List<LyricLine>? {
+        // Word-synced files from outside this app (Apple downloads, other
+        // taggers) often hold raw TTML in the standard lyrics field. That is
+        // markup, not words: parse it into timed lines, and if even that
+        // fails show nothing rather than the XML — the caller then falls
+        // back to the network instead of singing `begin="9.446"` at the user.
+        if (TtmlLyrics.looksLike(raw)) {
+            return TtmlLyrics.parse(raw)
+                .takeIf { lines -> lines.any { it.text.isNotBlank() } }
+        }
         val synced = LrcLib.parseLrc(raw).takeIf { lines -> lines.any { it.text.isNotBlank() } }
         if (synced != null) return synced
         // An LRC header with no stamped lines under it (`[ar:…]`, `[ti:…]`,
-        // `[length:…]`) is metadata, not words to sing.
-        return raw.lineSequence().map { it.trim() }
+        // `[length:…]`) is metadata, not words to sing. Any other markup a
+        // tagger left in the field is stripped the same way.
+        return raw.lineSequence().map { TtmlLyrics.stripTags(it).trim() }
             .filter { it.isNotEmpty() && !LRC_ID_TAG.matches(it) }
             .map { LyricLine(0L, it) }.toList().ifEmpty { null }
     }

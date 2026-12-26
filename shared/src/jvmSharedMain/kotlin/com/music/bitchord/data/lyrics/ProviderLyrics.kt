@@ -12,8 +12,9 @@ object ProviderLyrics {
     fun parse(raw: String): List<LyricLine>? {
         val content = unescapeTtml(unwrap(raw) ?: return null)
         val lines = when {
-            content.contains(Regex("""<tt(?:\s|>)""", RegexOption.IGNORE_CASE)) ||
-                content.contains("http://www.w3.org/ns/ttml", ignoreCase = true) -> TtmlLyrics.parse(content)
+            // Whole documents, bare <p>/<span> fragments and escaped forms
+            // alike — a fragment has no <tt> root for the old sniff to find.
+            TtmlLyrics.looksLike(content) -> TtmlLyrics.parse(content)
             KaraokeLrc.looksLike(content) -> KaraokeLrc.parse(content)
             content.trimStart().startsWith("<") -> emptyList()
             else -> EnhancedLrc.parse(content).ifEmpty { LrcLib.parseLrc(content) }
@@ -60,7 +61,9 @@ object ProviderLyrics {
         }
     }
 
-    private fun unescapeTtml(value: String): String = if (value.contains("&lt;tt", ignoreCase = true)) {
+    private fun unescapeTtml(value: String): String = if (
+        value.contains(Regex("""&lt;(?:tt|p|span|div|body)[\s>]""", RegexOption.IGNORE_CASE))
+    ) {
         value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
             .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
     } else value

@@ -82,6 +82,40 @@ class EmbeddedLyricsTest {
     }
 
     @Test
+    fun `ttml stored in the standard field parses instead of showing markup`() {
+        // The shape from Loda's screenshot: Apple-style word spans with
+        // itunes:key / ttm:agent attributes, Arabic words, in a file's
+        // standard lyrics field rather than this app's own.
+        val paragraph =
+            """<p begin="9.446" end="11.566" itunes:key="L1" ttm:agent="v1">""" +
+                """<span begin="9.446" end="10.321">بتمنى</span> """ +
+                """<span begin="10.321" end="11.566">أنساك</span></p>""" +
+                """<p begin="11.666" end="14.328" itunes:key="L2" ttm:agent="v1">""" +
+                """<span begin="11.666" end="12.500">كل</span> """ +
+                """<span begin="12.500" end="14.328">يوم</span></p>"""
+        val document =
+            """<?xml version="1.0" encoding="UTF-8"?>""" +
+                """<tt xmlns="http://www.w3.org/ns/ttml" """ +
+                """xmlns:ttm="http://www.w3.org/ns/ttml#metadata" """ +
+                """xmlns:itunes="http://music.apple.com/lyric-ttml-internal">""" +
+                "<body><div>$paragraph</div></body></tt>"
+
+        // Whole document, bare fragment with no root, and HTML-escaped:
+        // every shape a tagger might have stored parses to the same words.
+        for (stored in listOf(document, paragraph, paragraph.replace("<", "&lt;").replace(">", "&gt;"))) {
+            val lines = EmbeddedLyrics.linesOf(stored)!!.filter { it.text.isNotBlank() }
+            assertEquals(listOf("بتمنى أنساك", "كل يوم"), lines.map { it.text })
+            assertEquals(9_446L, lines[0].timeMs)
+            assertEquals(
+                listOf("بتمنى" to 9_446L, "أنساك" to 10_321L),
+                lines[0].words.map { it.text to it.startMs },
+            )
+            assertTrue(lines.none { "<" in it.text || "begin=" in it.text || "span" in it.text })
+            assertTrue(EmbeddedLyrics.isSynced(lines))
+        }
+    }
+
+    @Test
     fun `only timed lyrics count as synced`() {
         assertTrue(EmbeddedLyrics.isSynced(EmbeddedLyrics.linesOf(lrc)!!))
         assertFalse(EmbeddedLyrics.isSynced(EmbeddedLyrics.linesOf("first line\nsecond line")!!))

@@ -56,7 +56,8 @@ object Unison {
     fun linesOf(data: Entry): List<LyricLine>? {
         val text = data.lyrics?.takeIf { it.isNotBlank() } ?: return null
         val lines = when {
-            data.format.equals(TTML, ignoreCase = true) -> TtmlLyrics.parse(text)
+            data.format.equals(TTML, ignoreCase = true) || TtmlLyrics.looksLike(text) ->
+                TtmlLyrics.parse(text)
             data.syncType.equals(PLAIN, ignoreCase = true) -> plain(text)
             // Word stamps first: the format field says only "lrc", and an
             // enhanced file is still one. [EnhancedLrc] comes back empty when

@@ -151,3 +151,24 @@ toggle still turns it off. Songs played in BitChord ++ since install
 should already be listed; the old package's cache does not carry over.
 
 - Version 1.13.3 (52), same stable signing key, label "BitChord ++".
+
+## Batch 8 — raw TTML in embedded lyrics (v1.13.4)
+Loda reported some offline (mostly word-synced) songs showing lyrics as
+raw TTML markup (`begin="9.446" ... <span ...>`) instead of words.
+Root cause: files from outside the app (Apple downloads, other
+taggers) can hold TTML in the standard lyrics field, and
+`EmbeddedLyrics.linesOf` only understood LRC or plain text, so the
+markup fell through as plain lines. The provider sniff had the same
+blind spot for TTML fragments with no `<tt>` root.
+Fix: `TtmlLyrics.looksLike` recognises whole documents, bare
+`<p>`/`<span>` fragments (itunes:key / ttm:agent attributes), and
+HTML-escaped forms; `TtmlLyrics.parse` now parses all three (fragment
+wrapped in the root it lacks, prefixes declared), with a tag-level
+fallback that keeps line/word timing if the XML parser refuses the
+document. Embedded lyrics, ProviderLyrics and Unison all route
+TTML-looking text through it, and the plain-text fallbacks strip any
+remaining tags — markup is never shown as lyrics. Our own embed and
+the download tagger already write LRC/enhanced LRC, so no writer
+change was needed. Fixture test with screenshot-shaped Arabic TTML
+(document, fragment, escaped) in EmbeddedLyricsTest.
+- Version 1.13.4 (53), same stable signing key, label "BitChord ++".

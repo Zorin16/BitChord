@@ -43,7 +43,125 @@ object TtmlLyrics {
      */
     private const val BACKGROUND_ROLE = "x-bg"
 
-    fun parse(ttml: String): List<LyricLine> = runCatching {
+    /**
+     * Whether [text] is TTML in any of the shapes it turns up in outside a
+     * provider response: a whole document, a bare fragment of `<p>`/`<span>`
+     * elements with no `<tt>` root (what some taggers store in a file's
+     * standard lyrics field), or either of those HTML-escaped.
+     */
+    fun looksLike(text: String): Boolean {
+        val probe = unescape(text)
+        return TTML_MARKERS.any { it.containsMatchIn(probe) } ||
+            probe.contains("http://www.w3.org/ns/ttml", ignoreCase = true)
+    }
+
+    /**
+     * TTML as lines, whatever shape it arrived in. A whole document parses
+     * as-is; a fragment is wrapped in the root it is missing (with the
+     * `ttm:`/`itunes:` prefixes declared, which a fragment's attributes use
+     * but never declare); and a document too malformed for the XML parser
+     * still yields its lines through a tag-level read. The one thing this
+     * never returns is the markup itself — raw TTML shown as lyrics is the
+     * bug this exists to prevent.
+     */
+    fun parse(ttml: String): List<LyricLine> {
+        val text = unescape(ttml).trim()
+        if (text.isEmpty()) return emptyList()
+        parseDocument(text).takeIf { it.isNotEmpty() }?.let { return it }
+        if (!looksLike(text)) return emptyList()
+        if (!text.contains(Regex("""<tt(?:\s|>)""", RegexOption.IGNORE_CASE))) {
+            val wrapped = """<tt xmlns="http://www.w3.org/ns/ttml" """ +
+                """xmlns:ttm="http://www.w3.org/ns/ttml#metadata" """ +
+                """xmlns:itunes="http://music.apple.com/lyric-ttml-internal">""" +
+                "<body><div>$text</div></body></tt>"
+            parseDocument(wrapped).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return parseByTags(text)
+    }
+
+    /** HTML-escaped markup back to markup; ordinary text is left alone. */
+    private fun unescape(text: String): String =
+        if (text.contains(Regex("""&lt;(?:tt|p|span|div|body)[\s>]""", RegexOption.IGNORE_CASE))) {
+            text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+                .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+        } else {
+            text
+        }
+
+    /**
+     * The tag-level fallback: `<p>` blocks and the `<span>` timings inside
+     * them, read with patterns instead of an XML parser. Loses the duet
+     * sides and background-vocal separation a real parse keeps, but keeps
+     * line and word timing — and above all shows words, not markup.
+     */
+    private fun parseByTags(text: String): List<LyricLine> {
+        val lines = PARAGRAPH.findAll(text).mapNotNull { paragraph ->
+            val attrs = paragraph.groupValues[1]
+            val inner = paragraph.groupValues[2]
+            val pieces = mutableListOf<Piece>()
+            var at = 0
+            for (span in SPAN.findAll(inner)) {
+                if (span.range.first > at) {
+                    pieces += Piece.Text(stripTags(inner.substring(at, span.range.first)))
+                }
+                val begin = time(attribute(span.groupValues[1], "begin"))
+                val end = time(attribute(span.groupValues[1], "end"))
+                val word = stripTags(span.groupValues[2])
+                if (begin != null && end != null && word.isNotBlank()) {
+                    pieces += Piece.Timed(word, begin, end)
+                } else if (word.isNotEmpty()) {
+                    pieces += Piece.Text(word)
+                }
+                at = span.range.last + 1
+            }
+            if (at < inner.length) pieces += Piece.Text(stripTags(inner.substring(at)))
+
+            val words = mergeIntoWords(pieces)
+            if (words.isNotEmpty()) {
+                val begin = time(attribute(attrs, "begin")) ?: words.first().startMs
+                LyricLine(
+                    timeMs = minOf(begin, words.first().startMs),
+                    text = words.joinToString(" ") { it.text },
+                    words = words,
+                )
+            } else {
+                val plain = stripTags(inner).replace(Regex("""\s+"""), " ").trim()
+                val begin = time(attribute(attrs, "begin")) ?: return@mapNotNull null
+                if (plain.isEmpty()) return@mapNotNull null
+                LyricLine(
+                    timeMs = begin,
+                    text = plain,
+                    sungUntilMs = time(attribute(attrs, "end"))?.takeIf { it > begin },
+                )
+            }
+        }.sortedBy { it.timeMs }.toList()
+        if (lines.isNotEmpty()) return lines.withInstrumentalGaps()
+        // No timed paragraphs at all: the words with every tag stripped are
+        // still better than the markup.
+        return stripTags(text).lineSequence().map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { LyricLine(0L, it) }.toList()
+    }
+
+    private fun attribute(attrs: String, name: String): String? =
+        Regex("""\b$name\s*=\s*"([^"]*)"""").find(attrs)?.groupValues?.get(1)
+            ?: Regex("""\b$name\s*=\s*'([^']*)'""").find(attrs)?.groupValues?.get(1)
+
+    /** [text] with every tag removed and entities decoded. */
+    fun stripTags(text: String): String =
+        EnhancedLrc.decodeEntities(text.replace(Regex("""<[^>]*>"""), " "))
+
+    private val TTML_MARKERS = listOf(
+        Regex("""<tt(?:\s|>)""", RegexOption.IGNORE_CASE),
+        Regex("""<p\s[^>]*\bbegin\s*=""", RegexOption.IGNORE_CASE),
+        Regex("""<span\s[^>]*\bbegin\s*=""", RegexOption.IGNORE_CASE),
+        Regex("""\bitunes:key\s*=""", RegexOption.IGNORE_CASE),
+        Regex("""\bttm:agent\s*=""", RegexOption.IGNORE_CASE),
+    )
+    private val PARAGRAPH = Regex("""<p\b([^>]*)>(.*?)</p\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val SPAN = Regex("""<span\b([^>]*)>(.*?)</span\s*>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+    private fun parseDocument(ttml: String): List<LyricLine> = runCatching {
         val factory = DocumentBuilderFactory.newInstance().apply {
             // The document declares four namespaces and we address attributes
             // by their qualified names (ttm:agent), so leave prefixes intact.
