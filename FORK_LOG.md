@@ -191,3 +191,16 @@ tapped, silent) or "Close" (cancels the whole share) — instead of
 producing a silent video behind their back; unsynced/clip-only silent
 video is unchanged.
 - Version 1.13.5 (54), same stable signing key, label "BitChord ++".
+
+## Batch 10 — share lyrics export starts without network wait (v1.13.6)
+Loda noted Share lyrics video generation is slow and picked speed option 2
+only (fps/resolution/bitrate unchanged): skip the YouTube match search when
+a local audio candidate already exists. `shareAudioFor` always called
+`youTubeIdOf(song)` even after finding the local/downloaded file, so an
+offline song could wait on a network search before its export started.
+Fix: split into `localShareAudioFor` (device file candidates, no network)
+and `onlineShareAudioFor` (YouTube match + cached/online Opus), the latter
+resolved lazily only when there is no local file or exporting from every
+local candidate failed. Candidate order, AAC transcode, the
+Share-silent-video/Close dialog, and online songs are unchanged.
+- Version 1.13.6 (55), same stable signing key, label "BitChord ++".
