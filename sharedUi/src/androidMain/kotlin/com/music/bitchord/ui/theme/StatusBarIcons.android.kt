@@ -81,11 +81,44 @@ actual fun HideSystemBars(hidden: Boolean) {
         if (!hidden) return@DisposableEffect onDispose {}
         val controller = WindowCompat.getInsetsController(window, view)
         val behavior = controller.systemBarsBehavior
+        // Same cutout guard as HideStatusBar: before Android 15, hiding the
+        // status bar on a default-cutout-mode window pushes the whole window
+        // below the camera, leaving a black band over the content.
+        val intoCutout = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            window.attributes.layoutInDisplayCutoutMode ==
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        if (intoCutout && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+        // Belt and braces for older / OEM Android (e.g. vivo Funtouch), where
+        // the insets controller alone has been seen to leave the bars up:
+        // the legacy immersive flags ask for the same thing the old way.
+        // The previous flags are restored verbatim on dispose.
+        @Suppress("DEPRECATION")
+        val previousUiVisibility = window.decorView.systemUiVisibility
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = previousUiVisibility or
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+            android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         onDispose {
             controller.show(WindowInsetsCompat.Type.systemBars())
             controller.systemBarsBehavior = behavior
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = previousUiVisibility
+            if (intoCutout && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
         }
     }
 }

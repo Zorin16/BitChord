@@ -124,3 +124,30 @@ romanized fullscreen worked. His feedback, fixed:
 - App label is now "BitChord ++" (package unchanged
   com.zaynstark.bitchord, so this OTAs over v1.13.1 keeping data).
 - Version 1.13.2 (51), same stable signing key.
+
+## Batch 7 — lyrics system bars + cached songs folder (v1.13.3)
+Loda tested v1.13.2: in lyrics fullscreen the in-app header/bottom bar
+hid, but the system status bar (signal/battery/clock) and navigation
+buttons stayed. Root cause: the player sheet is a modal dialog with
+its own window; v1.13.2 hid the *activity* window's bars underneath
+it. Fix: hide from inside the player via the existing HideSystemBars
+(which resolves the dialog window), coordinated with the player's
+hide-status-bar setting so leaving immersive restores exactly that
+setting; the ineffective activity-window code in MainActivity is
+removed. HideSystemBars also gained the cutout guard HideStatusBar
+already had, plus legacy immersive flags (restored verbatim) for
+older/OEM Android such as vivo Funtouch. Touch reveals, exit restores;
+lyrics fullscreen only.
+
+Cached songs: Loda reported the cache-music option gone after the
+update. Nothing was removed — upstream's "Cached songs" Library
+folder is gated by Settings -> Storage -> "Show cached songs folder",
+default OFF upstream, and the v1.13.1 side-by-side package change
+started with fresh data, resetting the toggle and emptying the cache.
+Caching itself never stopped (always on, 512 MB default limit; only
+played YouTube/JioSaavn tracks are listed, never local files). Fork
+now defaults the folder ON so it is visible again after the OTA; the
+toggle still turns it off. Songs played in BitChord ++ since install
+should already be listed; the old package's cache does not carry over.
+
+- Version 1.13.3 (52), same stable signing key, label "BitChord ++".

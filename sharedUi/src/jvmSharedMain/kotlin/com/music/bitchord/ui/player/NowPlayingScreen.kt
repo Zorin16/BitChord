@@ -158,6 +158,7 @@ import com.music.bitchord.ui.components.ExplicitBadge
 import com.music.bitchord.ui.components.VideoThumbnails
 import com.music.bitchord.ui.components.menuAnchor
 import com.music.bitchord.ui.theme.HideStatusBar
+import com.music.bitchord.ui.theme.HideSystemBars
 import com.music.bitchord.ui.theme.rememberScreenOrientation
 import com.music.bitchord.ui.theme.StatusBarIcons
 import com.music.bitchord.ui.theme.stableStatusBarInsets
@@ -1070,7 +1071,8 @@ fun NowPlayingScreen(
     // Composed only while the player is, so closing it brings the bar back.
     // The layout below reads [stableStatusBarInsets] and keeps its place.
     val hideStatusBar by PlayerSettings.hideStatusBar.collectAsStateWithLifecycle()
-    HideStatusBar(hideStatusBar)
+    // HideStatusBar itself is composed further down, beside the lyrics
+    // immersive state it has to be coordinated with.
 
     // Kept local to the player: a modal player is not in the page's Haze
     // source tree, so it needs its own source for the same frosted material as
@@ -1611,6 +1613,15 @@ fun NowPlayingScreen(
         animationSpec = tween(durationMillis = 300),
         label = "lyricsTopPad",
     )
+    // The system bars go with the chrome. This has to be asked from inside
+    // the player: the player sheet is a modal dialog with a window of its
+    // own, so hiding the activity window's bars (what the host tried first)
+    // left the sheet's status and navigation bars standing over the words.
+    // HideSystemBars resolves the dialog window from this view. The plain
+    // hide-status-bar setting stands down while immersive owns both bars,
+    // so leaving immersive restores exactly what the setting asks for.
+    HideStatusBar(hideStatusBar && !lyricsImmersive)
+    HideSystemBars(lyricsImmersive)
     LaunchedEffect(lyricsImmersive) { onLyricsImmersiveChange(lyricsImmersive) }
     DisposableEffect(Unit) { onDispose { onLyricsImmersiveChange(false) } }
     // How collapsed the sleeve is, whichever surface asked for it — one 420ms

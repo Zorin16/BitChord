@@ -18,9 +18,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.AnimatedVisibility
@@ -629,34 +626,6 @@ private fun BitChordApp(
     // Lyrics fullscreen idle state from the player: while true, the bottom
     // bar stands down too, so only the words remain.
     var lyricsImmersive by remember { mutableStateOf(false) }
-    // Lyrics fullscreen also stands the system bars down — status bar
-    // (clock/notifications/battery) and navigation buttons — with the
-    // header and bottom bar, so only the words remain. Touch reveals
-    // the player's chrome, which flips this back and restores them;
-    // leaving lyrics/player does the same via the dispose below.
-    val immersiveView = LocalView.current
-    LaunchedEffect(lyricsImmersive, immersiveView) {
-        val window = (immersiveView.context as? android.app.Activity)?.window
-        if (window != null && !immersiveView.isInEditMode) {
-            val controller = WindowCompat.getInsetsController(window, immersiveView)
-            if (lyricsImmersive) {
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
-    DisposableEffect(immersiveView) {
-        onDispose {
-            val window = (immersiveView.context as? android.app.Activity)?.window
-            if (window != null && !immersiveView.isInEditMode) {
-                WindowCompat.getInsetsController(window, immersiveView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-    }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
         if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
