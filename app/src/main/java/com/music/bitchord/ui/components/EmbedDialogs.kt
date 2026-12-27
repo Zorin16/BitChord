@@ -74,6 +74,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.music.bitchord.R
+import com.music.bitchord.data.lyrics.AttachedLyrics
 import com.music.bitchord.data.lyrics.LyricsRepository
 import com.music.bitchord.data.lyrics.LyricsSource
 import com.music.bitchord.data.lyrics.toLrc
@@ -296,6 +297,8 @@ fun LyricsEmbedDialog(
     val runEmbed = rememberEmbedRunner(
         onSuccess = {
             embedded = true
+            // The row's Lyrics pill follows the file without a restart.
+            AttachedLyrics.invalidate()
             Toast.makeText(context, R.string.lyrics_embedded, Toast.LENGTH_SHORT).show()
             onEmbedded()
         },
@@ -305,6 +308,7 @@ fun LyricsEmbedDialog(
     val runUndo = rememberEmbedRunner(
         onSuccess = {
             embedded = false
+            AttachedLyrics.invalidate()
             Toast.makeText(context, R.string.embed_undone, Toast.LENGTH_SHORT).show()
             onEmbedded()
         },

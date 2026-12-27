@@ -8,6 +8,8 @@ import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.canvas.AppleArtistArtRepository
 import com.music.bitchord.data.canvas.CanvasArtwork
 import com.music.bitchord.data.canvas.CanvasRepository
+import com.music.bitchord.data.lyrics.AttachedLyrics
+import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.download.Downloads
 
@@ -22,6 +24,9 @@ object AndroidAppUiHost : AppUiHost {
         val saved by Downloads.saved.collectAsStateWithLifecycle()
         return saved.keys
     }
+
+    @Composable
+    override fun hasAttachedLyrics(song: Song): Boolean = AttachedLyrics.has(song)
 
     override suspend fun releaseMotion(album: String, artist: String): CanvasArtwork? {
         if (!AppSettings.animatedCanvas.value || album.isBlank() || artist.isBlank()) return null

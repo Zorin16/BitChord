@@ -3,6 +3,7 @@ package com.music.bitchord.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.music.bitchord.data.canvas.CanvasArtwork
+import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.LibrarySort
 import kotlinx.coroutines.flow.StateFlow
 
@@ -26,6 +27,18 @@ interface AppUiHost {
     /** Video ids of the tracks already downloaded, for the mark on their rows. */
     @Composable
     fun downloadedIds(): Set<String>
+
+    /**
+     * Whether [song]'s copy on this device — a local file, a download, or a
+     * cached track with a downloaded copy — already carries its lyrics
+     * attached, for the "Lyrics" pill on its row. False is the normal answer:
+     * a purely online row, a file with nothing embedded, and every platform
+     * with no local library all read the same. The phone answers from a
+     * cached, off-thread check of the file itself; a row must never wait on
+     * the filesystem to draw.
+     */
+    @Composable
+    fun hasAttachedLyrics(song: Song): Boolean = false
 
     /**
      * A release's motion cover, for Home's Top Picks — the same lookup the

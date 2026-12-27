@@ -108,6 +108,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.material.icons.rounded.Lyrics
 
 /**
  * The left and right inset every page's content sits at — the artist page's
@@ -637,6 +644,9 @@ private fun SongRowContent(
                 )
             }
         }
+        if (!matching && !unavailable) {
+            AttachedLyricsPill(song)
+        }
         if (trailing != null && !matching && !unavailable) {
             Spacer(Modifier.width(4.dp))
             trailing()
@@ -804,6 +814,54 @@ fun DownloadedBadge(videoId: String, tint: Color, modifier: Modifier = Modifier)
         tint = tint,
         modifier = modifier.size(16.dp),
     )
+}
+
+/** The violet the attached-lyrics pill is drawn in, on either theme. */
+private val LYRICS_PILL_VIOLET = Color(0xFF9D7BFF)
+
+/**
+ * The "Lyrics" pill ahead of a row's ⋮, on a track whose copy on this device
+ * already carries its lyrics attached — a local file, a download, or a cached
+ * track with a downloaded copy. Nothing at all where there are none: no pill,
+ * no placeholder, so the rows that have it are the whole statement.
+ *
+ * Whether the lyrics are there is the host's answer
+ * ([AppUiHost.hasAttachedLyrics]), read from a cached off-thread check of the
+ * file; the pill fades/scales in when that answer lands, in the app's usual
+ * 180ms, rather than popping into a list that is already on screen.
+ */
+@Composable
+fun AttachedLyricsPill(song: Song, modifier: Modifier = Modifier) {
+    val attached = AppUi.host.hasAttachedLyrics(song)
+    AnimatedVisibility(
+        visible = attached,
+        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.8f),
+        exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.8f),
+    ) {
+        Row(
+            modifier = modifier
+                .padding(start = 8.dp)
+                .clip(RoundedCornerShape(50))
+                .background(LYRICS_PILL_VIOLET.copy(alpha = 0.16f))
+                .border(1.dp, LYRICS_PILL_VIOLET.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.Lyrics,
+                contentDescription = null,
+                tint = LYRICS_PILL_VIOLET,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(Res.string.lyrics),
+                style = MaterialTheme.typography.labelSmall,
+                color = LYRICS_PILL_VIOLET,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 /**

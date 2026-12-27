@@ -204,3 +204,24 @@ resolved lazily only when there is no local file or exporting from every
 local candidate failed. Candidate order, AAC transcode, the
 Share-silent-video/Close dialog, and online songs are unchanged.
 - Version 1.13.6 (55), same stable signing key, label "BitChord ++".
+
+## Batch 11 — "Lyrics" pill on rows with attached lyrics (v1.13.7)
+Loda asked for a sign on offline/downloaded/cached song rows showing whether
+lyrics are attached to the song, picked design 3 from concept mockups: a
+small violet pill (lyrics-lines icon + "Lyrics") on the right of the row,
+just before the ⋮, and nothing at all where no lyrics are attached.
+- `AttachedLyricsPill` in the shared `SongRow`, so Local Music
+  Songs/Folders, Library local sections, Downloads and Cached songs all
+  carry it; title/artist stay clean and truncate as before. The pill
+  fades/scales in (180ms) when its answer lands.
+- Detection (`AttachedLyrics`, behind `AppUiHost.hasAttachedLyrics`):
+  the file's own embedded lyrics via the existing `EmbeddedLyrics` reader,
+  checked off-thread only for rows on screen, at most two files at a time,
+  after a 200ms beat a fling scroll cancels, and remembered per file
+  (+ modified time) for the process. Purely online rows are answered false
+  without touching anything. A cached track counts through its downloaded
+  copy — the cache itself is a raw stream with no tags, so a cached-only
+  song correctly gets no pill.
+- Embedding (or undoing) lyrics invalidates the remembered answers, so the
+  pill follows the file without an app restart.
+- Version 1.13.7 (56), same stable signing key, label "BitChord ++".
