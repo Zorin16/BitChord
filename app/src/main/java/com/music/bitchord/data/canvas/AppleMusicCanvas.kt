@@ -43,9 +43,50 @@ object AppleMusicCanvas {
         Locale.getDefault().country.takeIf { it.length == 2 }?.lowercase(Locale.ROOT) ?: "us"
     }
 
-    fun search(title: String, artist: String, album: String?): CanvasArtwork? {
-        val bearer = token() ?: return null
+    fun search(
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long = 0,
+    ): CanvasArtwork? = searchWithReason(title, artist, album, durationMs).artwork
 
+    /**
+     * Morphe-style: the device storefront first, then the US catalogue (a
+     * track missing at home often exists there), and when the album was
+     * folded into the term, once more without it — the album resolves late
+     * on the player and a wrong edition name can poison the term. First hit
+     * wins; a token failure is reported, not hidden.
+     */
+    fun searchWithReason(
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long = 0,
+    ): CanvasLookup {
+        val bearer = token() ?: return CanvasLookup.miss(CanvasMissReason.FAILED)
+        val storefronts = listOf(storefront, "us").distinct()
+        val albums = if (album.isNullOrBlank()) listOf<String?>(null) else listOf(album, null)
+        val checkedAlbums = mutableSetOf<String>()
+        for (front in storefronts) {
+            for (searchAlbum in albums) {
+                val found = searchStorefront(
+                    front, title, artist, searchAlbum, durationMs, bearer, checkedAlbums,
+                )
+                if (found != null) return CanvasLookup.hit(found)
+            }
+        }
+        return CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
+    }
+
+    private fun searchStorefront(
+        front: String,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+        bearer: String,
+        checkedAlbums: MutableSet<String>,
+    ): CanvasArtwork? {
         // The catalog search is term-based, so fold everything we know into
         // the term — an artist name alone pulls in their whole discography and
         // the scoring below then has to reject all of it.
@@ -57,7 +98,7 @@ object AppleMusicCanvas {
             }
         }
 
-        val url = "$AMP/$storefront/search".toHttpUrl().newBuilder()
+        val url = "$AMP/$front/search".toHttpUrl().newBuilder()
             .addQueryParameter("term", term)
             .addQueryParameter("types", "songs")
             .addQueryParameter("limit", "10")
@@ -88,6 +129,11 @@ object AppleMusicCanvas {
             val songName = attributes["name"]?.jsonPrimitive?.contentOrNull
             val songArtist = attributes["artistName"]?.jsonPrimitive?.contentOrNull
             val albumName = attributes["albumName"]?.jsonPrimitive?.contentOrNull
+            val hitDuration = attributes["durationInMillis"]?.jsonPrimitive?.contentOrNull
+                ?.toLongOrNull() ?: 0
+            if (durationMs > 0 && hitDuration > 0 &&
+                kotlin.math.abs(durationMs - hitDuration) > CanvasArtwork.DURATION_TOLERANCE_MS
+            ) continue
 
             // Some searches already carry the motion artwork inline, which
             // saves the album round trip entirely.
@@ -98,12 +144,16 @@ object AppleMusicCanvas {
                         primary, alternate, songName, songArtist, albumName,
                         source = CanvasSource.APPLE,
                         portraitUrl = tallUrl(video),
+                        durationMs = hitDuration,
                     )
                 }
             }
 
             val albumId = albumId(song) ?: continue
-            fetchAlbum(albumId, bearer, songName, songArtist)?.let { return it }
+            if (!checkedAlbums.add("$front/$albumId")) continue
+            fetchAlbum(front, albumId, bearer, songName, songArtist)
+                ?.copy(durationMs = hitDuration)
+                ?.let { return it }
         }
         return null
     }
@@ -116,9 +166,21 @@ object AppleMusicCanvas {
      */
     fun searchAlbum(album: String, artist: String): CanvasArtwork? {
         val bearer = token() ?: return null
+        for (front in listOf(storefront, "us").distinct()) {
+            searchAlbumIn(front, album, artist, bearer)?.let { return it }
+        }
+        return null
+    }
+
+    private fun searchAlbumIn(
+        front: String,
+        album: String,
+        artist: String,
+        bearer: String,
+    ): CanvasArtwork? {
         val term = if (album.contains(artist, ignoreCase = true)) album else "$artist $album"
 
-        val url = "$AMP/$storefront/search".toHttpUrl().newBuilder()
+        val url = "$AMP/$front/search".toHttpUrl().newBuilder()
             .addQueryParameter("term", term)
             .addQueryParameter("types", "albums")
             .addQueryParameter("limit", "10")
@@ -196,10 +258,11 @@ object AppleMusicCanvas {
 
         if (isCompilation(hitName) || isCompilation(hitAlbum)) return null
 
-        val wanted = splitArtists(artist)
+        // Primary artist only (Morphe-style): requiring every credit
+        // rejected collaborations whose clip plainly existed.
+        val primary = splitArtists(artist).firstOrNull() ?: return null
         val credited = splitArtists(hitArtist)
-        if (wanted.isEmpty() || credited.isEmpty()) return null
-        if (!wanted.all { want -> credited.any { it == want } }) return null
+        if (credited.isEmpty() || credited.none { it == primary }) return null
 
         var score = 10
 
@@ -272,12 +335,13 @@ object AppleMusicCanvas {
     }
 
     private fun fetchAlbum(
+        front: String,
         albumId: String,
         bearer: String,
         songTitle: String?,
         songArtist: String?,
     ): CanvasArtwork? {
-        val url = "$AMP/$storefront/albums/$albumId".toHttpUrl().newBuilder()
+        val url = "$AMP/$front/albums/$albumId".toHttpUrl().newBuilder()
             .addQueryParameter("extend", "editorialVideo")
             .build()
             .toString()

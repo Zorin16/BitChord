@@ -1,7 +1,14 @@
 package com.music.bitchord.data.canvas
 
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.async
+import android.content.Context
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
@@ -33,14 +40,20 @@ import kotlinx.coroutines.withContext
  * — network, parse, mismatch — as simply no canvas. The still art is always
  * underneath, so nothing here can break the player or the album page.
  *
- * Results are cached, misses included: nothing having a canvas is the common
- * case, and without negative caching every revisit would pay for three
- * lookups again to learn the same thing.
+ * Morphe-style caching (user-confirmed 2026-12-29): hits are kept on disk
+ * (bounded, [DISK_CACHE_SIZE] lookups) so a found clip is instant next time,
+ * and misses are only remembered briefly ([MISS_TTL_MS]) — a miss is never
+ * final until restart, the next visit retries. Sources are asked in turn,
+ * preferred first, first hit wins; Yandex (no account, portrait video shot)
+ * sits after Apple and before Tidal/community, Spotify last unless the
+ * listener prioritised it.
  */
 object CanvasRepository {
 
     private const val TAG = "CanvasRepository"
     private const val CACHE_SIZE = 64
+    private const val DISK_CACHE_SIZE = 40
+    private const val MISS_TTL_MS = 10L * 60 * 1000
 
     /**
      * A settled answer for one track or release.
@@ -51,7 +64,11 @@ object CanvasRepository {
      * it resolves a beat after the track starts. A miss reached without it is
      * therefore provisional; everything else is final.
      */
-    private class Entry(val artwork: CanvasArtwork?, val withAlbum: Boolean)
+    private class Entry(
+        val artwork: CanvasArtwork?,
+        val withAlbum: Boolean,
+        val atMs: Long = System.currentTimeMillis(),
+    )
 
     private val cache = object : LinkedHashMap<String, Entry>(CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) =
@@ -63,6 +80,98 @@ object CanvasRepository {
     // a track that was already resolved by the time its turn comes up is
     // answered from the cache instead of fetched again.
     private val lock = Mutex()
+
+    // ---- Disk cache of hits ---------------------------------------------
+    // Clip bytes already live in CanvasCache; this remembers which clip
+    // belongs to which track, so a revisit paints instantly instead of
+    // re-running every provider. Bounded and best-effort: any failure here
+    // is just a cache miss.
+
+    @Volatile private var diskFile: File? = null
+    private var diskLoaded = false
+    private val diskHits = LinkedHashMap<String, CanvasArtwork>()
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun init(context: Context) {
+        diskFile = File(context.cacheDir, "canvas-lookups.json")
+    }
+
+    private fun diskHit(key: String): CanvasArtwork? = synchronized(diskHits) {
+        loadDiskLocked()
+        diskHits[key]
+    }
+
+    private fun rememberDiskHit(key: String, artwork: CanvasArtwork) {
+        synchronized(diskHits) {
+            loadDiskLocked()
+            diskHits.remove(key)
+            diskHits[key] = artwork
+            while (diskHits.size > DISK_CACHE_SIZE) {
+                diskHits.remove(diskHits.keys.first())
+            }
+            saveDiskLocked()
+        }
+    }
+
+    private fun loadDiskLocked() {
+        if (diskLoaded) return
+        diskLoaded = true
+        val file = diskFile ?: return
+        runCatching {
+            if (!file.exists()) return
+            val root = json.parseToJsonElement(file.readText()).jsonObject
+            for ((key, value) in root) {
+                val obj = value as? JsonObject ?: continue
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: continue
+                diskHits[key] = CanvasArtwork(
+                    url = url,
+                    fallbackUrl = obj["fallbackUrl"]?.jsonPrimitive?.contentOrNull,
+                    title = obj["title"]?.jsonPrimitive?.contentOrNull,
+                    artist = obj["artist"]?.jsonPrimitive?.contentOrNull,
+                    album = obj["album"]?.jsonPrimitive?.contentOrNull,
+                    source = runCatching {
+                        CanvasSource.valueOf(obj["source"]?.jsonPrimitive?.contentOrNull ?: "OTHER")
+                    }.getOrDefault(CanvasSource.OTHER),
+                    portraitUrl = obj["portraitUrl"]?.jsonPrimitive?.contentOrNull,
+                    durationMs = obj["durationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0,
+                )
+            }
+            while (diskHits.size > DISK_CACHE_SIZE) diskHits.remove(diskHits.keys.first())
+        }.onFailure { Log.d(TAG, "disk canvas cache unreadable: ${it.message}") }
+    }
+
+    private fun saveDiskLocked() {
+        val file = diskFile ?: return
+        runCatching {
+            val root = buildJsonObject {
+                for ((key, art) in diskHits) {
+                    put(key, buildJsonObject {
+                        put("url", art.url)
+                        art.fallbackUrl?.let { put("fallbackUrl", it) }
+                        art.title?.let { put("title", it) }
+                        art.artist?.let { put("artist", it) }
+                        art.album?.let { put("album", it) }
+                        put("source", art.source.name)
+                        art.portraitUrl?.let { put("portraitUrl", it) }
+                        put("durationMs", art.durationMs.toString())
+                    })
+                }
+            }
+            file.writeText(root.toString())
+        }.onFailure { Log.d(TAG, "disk canvas cache unwritable: ${it.message}") }
+    }
+
+    /** "3:45" / "1:02:03" duration text to millis; 0 when unstated. */
+    internal fun durationMsOf(song: Song): Long {
+        val text = song.durationText?.trim().orEmpty()
+        if (text.isBlank()) return 0
+        val parts = text.split(":").map { it.trim().toLongOrNull() ?: return 0 }
+        return when (parts.size) {
+            2 -> (parts[0] * 60 + parts[1]) * 1000
+            3 -> ((parts[0] * 60 + parts[1]) * 60 + parts[2]) * 1000
+            else -> 0
+        }
+    }
 
     /**
      * The canvas for [song], or null when there isn't one. Never throws.
@@ -91,21 +200,28 @@ object CanvasRepository {
         val spotifyDisabled = AppSettings.disableSpotifyCanvas.value
         val key = cacheKey("song|${song.videoId}", spotifyFirst, spotifyDisabled)
 
+        val durationMs = durationMsOf(song)
+        val spotify = suspend {
+            if (AppSettings.disableSpotifyCanvas.value) null
+            else SpotifyCanvas.search(title, artist, album, durationMs)
+        }
         return resolve(key, album != null) {
             if (spotifyFirst) {
                 firstHit(
-                    { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, album) },
-                    { AppleMusicCanvas.search(title, artist, album) },
+                    spotify,
+                    { AppleMusicCanvas.search(title, artist, album, durationMs) },
+                    { YandexCanvas.search(title, artist, album, durationMs) },
                     { TidalCanvas.search(title, artist, album) },
                     { CommunityCanvas.search(title, artist, album) },
-                ) { it.matches(title, artist, album) }
+                ) { it.matches(title, artist, album, durationMs) }
             } else {
                 firstHit(
-                    { AppleMusicCanvas.search(title, artist, album) },
+                    { AppleMusicCanvas.search(title, artist, album, durationMs) },
+                    { YandexCanvas.search(title, artist, album, durationMs) },
                     { TidalCanvas.search(title, artist, album) },
                     { CommunityCanvas.search(title, artist, album) },
-                    { if (AppSettings.disableSpotifyCanvas.value) null else SpotifyCanvas.search(title, artist, album) },
-                ) { it.matches(title, artist, album) }
+                    spotify,
+                ) { it.matches(title, artist, album, durationMs) }
             }
         }
     }
@@ -122,30 +238,50 @@ object CanvasRepository {
      * index comes back under [CanvasSource.OTHER]. Each search is held to
      * [CanvasArtwork.matches].
      */
-    suspend fun shareClipsFor(song: Song): Map<CanvasSource, CanvasArtwork> = coroutineScope {
-        val playing = cached(song)
-        val title = song.title.cleaned()
-        val artist = song.artist.cleaned()
-        if (title.isBlank() || artist.isBlank()) {
-            return@coroutineScope playing?.let { mapOf(it.source to it) }.orEmpty()
-        }
-        val album = song.albumName ?: playing?.album
-        fun CanvasArtwork?.ok() = this?.takeIf { it.matches(title, artist, album) }
-        val apple = async(Dispatchers.IO) {
-            if (playing?.source == CanvasSource.APPLE) playing
-            else runCatching { AppleMusicCanvas.search(title, artist, album) }.getOrNull().ok()
-        }
-        val spotify = async(Dispatchers.IO) {
-            when {
-                AppSettings.disableSpotifyCanvas.value -> null
-                playing?.source == CanvasSource.SPOTIFY -> playing
-                else -> runCatching { SpotifyCanvas.search(title, artist, album) }.getOrNull().ok()
+    /**
+     * One source's clip for the lyrics share, with the reason when there
+     * isn't one. The sheet asks each source independently and fills its
+     * button in as answers land — no source waits on another (a hanging
+     * Spotify lookup used to hold the Apple answer hostage).
+     */
+    suspend fun shareClipFor(song: Song, source: CanvasSource): CanvasLookup =
+        withContext(Dispatchers.IO) {
+            val playing = cached(song)
+            if (playing?.source == source) return@withContext CanvasLookup.hit(playing)
+            val title = song.title.cleaned()
+            val artist = song.artist.cleaned()
+            if (title.isBlank() || artist.isBlank()) {
+                return@withContext CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
+            }
+            val album = song.albumName ?: playing?.album
+            val durationMs = durationMsOf(song)
+            val lookup = runCatching {
+                when (source) {
+                    CanvasSource.APPLE ->
+                        AppleMusicCanvas.searchWithReason(title, artist, album, durationMs)
+                    CanvasSource.SPOTIFY ->
+                        SpotifyCanvas.searchWithReason(title, artist, album, durationMs)
+                    CanvasSource.YANDEX ->
+                        YandexCanvas.searchWithReason(title, artist, album, durationMs)
+                    CanvasSource.OTHER -> CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
+                }
+            }.getOrElse { CanvasLookup.miss(CanvasMissReason.FAILED) }
+            val art = lookup.artwork
+            if (art != null && !art.matches(title, artist, album, durationMs)) {
+                CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
+            } else {
+                lookup
             }
         }
-        buildMap {
+
+    /** All share clips at once; the sheet prefers [shareClipFor] per source. */
+    suspend fun shareClipsFor(song: Song): Map<CanvasSource, CanvasArtwork> {
+        val playing = cached(song)
+        return buildMap {
             if (playing?.source == CanvasSource.OTHER) put(CanvasSource.OTHER, playing)
-            apple.await()?.let { put(CanvasSource.APPLE, it) }
-            spotify.await()?.let { put(CanvasSource.SPOTIFY, it) }
+            for (source in listOf(CanvasSource.APPLE, CanvasSource.SPOTIFY, CanvasSource.YANDEX)) {
+                shareClipFor(song, source).artwork?.let { put(source, it) }
+            }
         }
     }
 
@@ -162,7 +298,8 @@ object CanvasRepository {
             spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value,
             spotifyDisabled = AppSettings.disableSpotifyCanvas.value,
         )
-        return synchronized(cache) { cache[key]?.artwork }
+        val art = synchronized(cache) { cache[key]?.artwork } ?: diskHit(key)
+        return art
             ?.takeUnless { AppSettings.disableSpotifyCanvas.value && it.source == CanvasSource.SPOTIFY }
     }
 
@@ -216,9 +353,19 @@ object CanvasRepository {
                 ) return@withLock it.artwork
             }
         }
+        // A hit from an earlier session paints instantly.
+        diskHit(key)?.let { art ->
+            if (!(AppSettings.disableSpotifyCanvas.value && art.source == CanvasSource.SPOTIFY)) {
+                synchronized(cache) { cache[key] = Entry(art, withAlbum) }
+                return@withLock art
+            }
+        }
         val found = withContext(Dispatchers.IO) { lookUp() }
-        if (AppSettings.disableSpotifyCanvas.value && found?.source == CanvasSource.SPOTIFY) return@withLock null
+        if (AppSettings.disableSpotifyCanvas.value && found?.source == CanvasSource.SPOTIFY) {
+            return@withLock null
+        }
         synchronized(cache) { cache[key] = Entry(found, withAlbum) }
+        if (found != null) rememberDiskHit(key, found)
         found
     }
 
@@ -230,7 +377,8 @@ object CanvasRepository {
      * which is the one case worth spending a second round of requests on.
      */
     private fun Entry.reusable(withAlbum: Boolean): Boolean =
-        artwork != null || this.withAlbum || !withAlbum
+        artwork != null ||
+            (System.currentTimeMillis() - atMs < MISS_TTL_MS && (this.withAlbum || !withAlbum))
 
     /**
      * The first source that answers with something that survives [accept].

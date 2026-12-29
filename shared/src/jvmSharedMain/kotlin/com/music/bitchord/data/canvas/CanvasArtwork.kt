@@ -11,7 +11,7 @@ import java.util.Locale
  * call site for why Spotify's Canvas gets the periodic re-tint and the other
  * three don't.
  */
-enum class CanvasSource { SPOTIFY, APPLE, OTHER }
+enum class CanvasSource { SPOTIFY, APPLE, YANDEX, OTHER }
 
 /**
  * A looping video that stands in for a track's cover art — what Spotify calls
@@ -36,33 +36,48 @@ data class CanvasArtwork(
      * else keeps the square [url].
      */
     val portraitUrl: String? = null,
+    /** The catalogue track's own duration, when the provider states one. */
+    val durationMs: Long = 0,
 ) {
     /**
      * Whether this clip really belongs to the track we asked about.
      *
-     * Title and artists must match exactly once punctuation, case and accents
-     * are stripped — a near miss here is a different song by the same artist,
-     * which is the one failure mode users notice. The album is only held to
-     * that standard when both sides know it: BitChord resolves a track's album
-     * asynchronously after the player opens, and a track queued from search
-     * may never get one, so requiring it outright would mean no canvas at all
-     * for most of a session.
+     * Morphe-style soft matching (user-confirmed 2026-12-29): the primary
+     * artist must be credited and the title must line up (exact or one
+     * containing the other, so "(feat. …)"/edition packaging on one side
+     * doesn't reject the right clip), and the duration must agree within
+     * [DURATION_TOLERANCE_MS] when both sides state one. The album is a
+     * scoring signal inside providers, never a gate here — requiring every
+     * credited artist plus the exact album was rejecting collaborations and
+     * single/deluxe editions whose clip plainly existed.
      */
-    fun matches(wantTitle: String, wantArtist: String, wantAlbum: String?): Boolean {
-        val titleOk = title == null || wantTitle.isBlank() ||
-            title.normalizeForMatch() == wantTitle.normalizeForMatch()
+    fun matches(
+        wantTitle: String,
+        wantArtist: String,
+        wantAlbum: String?,
+        wantDurationMs: Long = 0,
+    ): Boolean {
+        val gotTitle = title?.normalizeForMatch().orEmpty()
+        val wantedTitle = wantTitle.normalizeForMatch()
+        val titleOk = title == null || wantedTitle.isBlank() || gotTitle.isBlank() ||
+            gotTitle == wantedTitle || gotTitle.contains(wantedTitle) || wantedTitle.contains(gotTitle)
 
-        val titleArtists = splitArtists(wantArtist)
-        val ourArtists = splitArtists(artist.orEmpty())
-        val artistOk = artist == null || wantArtist.isBlank() ||
-            (titleArtists.isNotEmpty() && ourArtists.isNotEmpty() &&
-                titleArtists.all { want -> ourArtists.any { it == want } })
+        val primary = splitArtists(wantArtist).firstOrNull()
+        val credited = splitArtists(artist.orEmpty())
+        val artistOk = artist == null || primary == null || credited.isEmpty() ||
+            credited.any { it == primary }
 
-        val albumOk = album.isNullOrBlank() || wantAlbum.isNullOrBlank() ||
-            album.normalizeForMatch() == wantAlbum.normalizeForMatch()
+        val durationOk = wantDurationMs <= 0 || durationMs <= 0 ||
+            kotlin.math.abs(wantDurationMs - durationMs) <= DURATION_TOLERANCE_MS
 
-        return titleOk && artistOk && albumOk
+        return titleOk && artistOk && durationOk
     }
+
+    companion object {
+        /** Catalogues round durations; five seconds absorbs that and intro/outro trims. */
+        const val DURATION_TOLERANCE_MS = 5_000L
+    }
+
 }
 
 /**

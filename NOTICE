@@ -1,0 +1,24 @@
+BitChord ++ — fork by Zayn Stark, based on TeamBitChord/BitChord.
+Licensed under the GNU General Public License v3.0 (see LICENSE).
+
+Canvas / animated artwork approach (v1.13.10): the soft-matching,
+sequential-source, miss-retry and Yandex video-shot technique follows the
+animated artwork work in MorpheApp/morphe-patches
+(https://github.com/MorpheApp/morphe-patches), GPL-3.0 with Section 7
+additional terms. The implementation here is written for this codebase;
+no Morphe name, logo or branding is used, and this fork is not Morphe.
+The Apple Music scoring approach in that project originates with
+ViviMusic Xten (AGPL), relicensed there with the author's permission;
+that lineage is credited here as well.
+
+Morphe NOTICE (GPLv3 Section 7b: Preservation of User Notices):
+All derivative works (source code and binaries) must include this
+NOTICE text and provide it to the software user.
+Portions of this software are provided "AS IS" by the Morphe software
+project. Any express or implied warranties, including the implied
+warranties of merchantability and fitness for a particular purpose,
+are disclaimed.
+GPLv3 Section 7c: Prohibiting Misrepresentation of Origin — modified
+versions must be identified as different from the original version.
+GPLv3 Section 7e: no rights are granted to use the name "Morphe" or
+any of that project's trade names, trademarks, service marks, or logos.

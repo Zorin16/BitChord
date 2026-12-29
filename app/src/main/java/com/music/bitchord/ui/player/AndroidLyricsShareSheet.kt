@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import androidx.compose.ui.draw.blur
 import com.music.bitchord.data.canvas.CanvasArtwork
+import com.music.bitchord.data.canvas.CanvasMissReason
 import com.music.bitchord.data.canvas.CanvasRepository
 import com.music.bitchord.data.canvas.CanvasSource
 import com.music.bitchord.ui.screens.SegmentedControl
@@ -130,8 +131,29 @@ internal fun AndroidLyricsShareSheet(
             CanvasRepository.cached(request.song)?.let { mapOf(it.source to it) }.orEmpty(),
         )
     }
-    LaunchedEffect(request) {
-        clips = clips + runCatching { CanvasRepository.shareClipsFor(request.song) }.getOrDefault(emptyMap())
+    // Why each greyed source is grey, filled in as its own search lands.
+    var clipReasons by remember(request) {
+        mutableStateOf<Map<CanvasSource, CanvasMissReason>>(emptyMap())
+    }
+    var clipRetry by remember(request) { mutableStateOf(0) }
+    // Each source answers on its own: a hanging Spotify lookup must not
+    // hold the Apple/Yandex buttons hostage (Morphe-style sequential fill).
+    LaunchedEffect(request, clipRetry) {
+        for (source in listOf(CanvasSource.APPLE, CanvasSource.SPOTIFY, CanvasSource.YANDEX)) {
+            if (source in clips && clipRetry == 0) continue
+            launch {
+                val lookup = runCatching {
+                    CanvasRepository.shareClipFor(request.song, source)
+                }.getOrNull()
+                val art = lookup?.artwork
+                if (art != null) {
+                    clips = clips + (source to art)
+                    clipReasons = clipReasons - source
+                } else {
+                    lookup?.missReason?.let { clipReasons = clipReasons + (source to it) }
+                }
+            }
+        }
     }
     var background by remember(request) { mutableStateOf(ShareBackground.GRADIENT) }
     // Video — the song, the words sweeping with it, on the gradient or a
@@ -241,6 +263,62 @@ internal fun AndroidLyricsShareSheet(
                         .filter { (_, choice) -> choice.source != null && choice.source !in clips }
                         .mapTo(HashSet()) { it.index },
                 )
+                // Why the greyed sources are grey, with a retry for the
+                // failures a retry can actually fix.
+                val greyReasons = choices.mapNotNull { choice ->
+                    val source = choice.source ?: return@mapNotNull null
+                    if (source in clips) null
+                    else clipReasons[source]?.let { choice to it }
+                }
+                AnimatedVisibility(
+                    visible = greyReasons.isNotEmpty(),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for ((choice, reason) in greyReasons) {
+                            Text(
+                                text = stringResource(
+                                    when (reason) {
+                                        CanvasMissReason.NOT_CONNECTED ->
+                                            R.string.canvas_reason_not_connected
+                                        CanvasMissReason.TOKEN_REJECTED ->
+                                            R.string.canvas_reason_token_rejected
+                                        CanvasMissReason.DISABLED ->
+                                            R.string.canvas_reason_disabled
+                                        CanvasMissReason.NOT_FOUND ->
+                                            R.string.canvas_reason_not_found
+                                        CanvasMissReason.FAILED ->
+                                            R.string.canvas_reason_failed
+                                        CanvasMissReason.REGION_BLOCKED ->
+                                            R.string.canvas_reason_region_blocked
+                                    },
+                                    stringResource(choice.label),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.6f),
+                            )
+                        }
+                        if (greyReasons.any { it.second == CanvasMissReason.FAILED }) {
+                            ShareAction(
+                                label = stringResource(R.string.canvas_retry),
+                                icon = Icons.Rounded.Download,
+                                accent = false,
+                                enabled = true,
+                                plainFill = PlainFill,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    haptics.play(Haptic.Tap)
+                                    clipReasons = emptyMap()
+                                    clipRetry++
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             val bitmap = image
@@ -494,6 +572,7 @@ private enum class ShareBackground(@param:StringRes val label: Int, val source: 
     GRADIENT(R.string.lyrics_share_gradient, null),
     APPLE(R.string.lyrics_share_apple_canvas, CanvasSource.APPLE),
     SPOTIFY(R.string.lyrics_share_spotify_canvas, CanvasSource.SPOTIFY),
+    YANDEX(R.string.lyrics_share_yandex_canvas, CanvasSource.YANDEX),
 
     /** The player's clip when it came from Tidal or the community index: offered only then. */
     OTHER(R.string.lyrics_share_canvas, CanvasSource.OTHER),

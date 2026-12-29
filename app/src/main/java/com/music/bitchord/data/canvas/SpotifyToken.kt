@@ -21,6 +21,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -28,6 +30,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Base64
+import java.util.Locale
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import com.music.bitchord.data.web.QuietWebChromeClient
 
 /**
@@ -78,7 +83,17 @@ object SpotifyToken {
         appContext = context.applicationContext
     }
 
+    /**
+     * Whether Spotify refused the saved session cookie the last time a token
+     * was minted (signed out, expired, account closed). Surfaced to the
+     * listener instead of a silent grey button — Morphe-style diagnostics.
+     */
+    @Volatile
+    var spDcRejected: Boolean = false
+        private set
+
     fun invalidate() {
+        spDcRejected = false
         cachedAccessToken = null
         accessTokenExpiresAtMs = 0L
         cachedClientId = null
@@ -115,10 +130,16 @@ object SpotifyToken {
             }
 
             val harvested = withContext(Dispatchers.Main) { harvestViaWebView(context, cookie) }
+                // Morphe-style fallback: sign the token request ourselves with
+                // a TOTP whose secret is refreshed hourly from the public
+                // spot-secrets repo. The WebView harvest stays first — its
+                // token is the one downstream endpoints honour most reliably.
+                ?: withContext(Dispatchers.IO) { mintViaTotp(cookie) }
             if (harvested == null) {
                 Log.w(TAG, "token harvest failed or timed out")
                 return@withLock null
             }
+            spDcRejected = false
 
             cachedAccessToken = harvested.token
             accessTokenExpiresAtMs = harvested.expiresAt
@@ -415,5 +436,143 @@ object SpotifyToken {
         val session = SessionInfo(clientVersion, deviceId ?: java.util.UUID.randomUUID().toString())
         cachedSession = session
         return session
+    }
+    // ---- TOTP fallback mint (Morphe-style) ------------------------------
+
+    private const val SECRETS_URL =
+        "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/refs/heads/main/secrets/secretDict.json"
+    private const val SECRET_REFRESH_MS = 60L * 60 * 1000
+
+    @Volatile private var totpSecret: String? = null
+    @Volatile private var totpVersion: String? = null
+    @Volatile private var totpFetchedAtMs = 0L
+
+    /**
+     * Mints a bearer token directly: `/api/token` signed with a TOTP computed
+     * from the web player's rotating secret, refreshed hourly from the public
+     * spot-secrets dictionary. A 401 or an anonymous token means the saved
+     * session cookie itself was refused — recorded in [spDcRejected] so the
+     * UI can say "reconnect Spotify" instead of going quietly grey.
+     */
+    private fun mintViaTotp(cookie: String): HarvestedToken? {
+        val (secret, version) = totpSecret() ?: return null
+        val serverTimeMs = serverTimeMs(cookie) ?: System.currentTimeMillis()
+        val totp = generateTotp(serverTimeMs, secret)
+        val url = "https://open.spotify.com/api/token" +
+            "?reason=init&productType=web-player&totp=$totp&totpVer=$version&totpServer=$totp"
+        val request = Request.Builder().url(url)
+            .header("User-Agent", CANVAS_UA)
+            .header("Accept", "application/json")
+            .header("App-Platform", "WebPlayer")
+            .header("Referer", "https://open.spotify.com/")
+            .header("Cookie", "sp_dc=$cookie")
+            .build()
+        val (code, body) = runCatching {
+            Http.client.newCall(request).execute().use { response ->
+                response.code to if (response.isSuccessful) response.body?.string() else null
+            }
+        }.getOrDefault(-1 to null)
+        if (code == 401) {
+            Log.w(TAG, "Spotify refused the saved session cookie (401)")
+            spDcRejected = true
+            return null
+        }
+        if (body == null) {
+            Log.w(TAG, "TOTP token mint failed, http $code")
+            return null
+        }
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val token = root["accessToken"]?.jsonPrimitive?.contentOrNull
+        if (token.isNullOrBlank()) return null
+        val anonymous = root["isAnonymous"]?.jsonPrimitive?.contentOrNull
+            ?.toBooleanStrictOrNull() ?: false
+        if (anonymous) {
+            Log.w(TAG, "Spotify returned an anonymous token; session cookie refused")
+            spDcRejected = true
+            return null
+        }
+        val expiresAt = root["accessTokenExpirationTimestampMs"]?.jsonPrimitive?.contentOrNull
+            ?.toLongOrNull()?.takeIf { it > System.currentTimeMillis() }
+            ?: (System.currentTimeMillis() + DEFAULT_TOKEN_LIFETIME_MS)
+        val clientId = root["clientId"]?.jsonPrimitive?.contentOrNull
+        Log.d(TAG, "minted access token via TOTP fallback")
+        return HarvestedToken(token, expiresAt, clientId)
+    }
+
+    /** The current TOTP secret + version, refreshed at most hourly. */
+    @Synchronized
+    private fun totpSecret(): Pair<String, String>? {
+        val now = System.currentTimeMillis()
+        totpSecret?.let { secret ->
+            totpVersion?.let { version ->
+                if (now - totpFetchedAtMs < SECRET_REFRESH_MS) return secret to version
+            }
+        }
+        val body = canvasGet(SECRETS_URL, mapOf("User-Agent" to CANVAS_UA))
+        if (body != null) {
+            val parsed = runCatching {
+                val root = json.parseToJsonElement(body).jsonObject
+                // Highest numeric version key is the current secret.
+                val version = root.keys.mapNotNull { it.toIntOrNull() }.maxOrNull()?.toString()
+                    ?: return@runCatching null
+                val data = root[version]?.jsonArray ?: return@runCatching null
+                val decoded = buildString {
+                    data.forEachIndexed { index, element ->
+                        val value = element.jsonPrimitive.intOrNull ?: return@runCatching null
+                        append(value xor ((index % 33) + 9))
+                    }
+                }
+                decoded to version
+            }.getOrNull()
+            if (parsed != null) {
+                totpSecret = parsed.first
+                totpVersion = parsed.second
+                totpFetchedAtMs = now
+                return parsed
+            }
+        }
+        // Stale secret beats none; Spotify rotates on its own schedule.
+        val secret = totpSecret
+        val version = totpVersion
+        return if (secret != null && version != null) secret to version else null
+    }
+
+    private fun serverTimeMs(cookie: String): Long? {
+        val request = Request.Builder()
+            .url("https://open.spotify.com/api/server-time")
+            .header("User-Agent", CANVAS_UA)
+            .header("Origin", "https://open.spotify.com")
+            .header("Referer", "https://open.spotify.com/")
+            .header("Cookie", "sp_dc=$cookie")
+            .build()
+        val body = runCatching {
+            Http.client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) response.body?.string() else null
+            }
+        }.getOrNull() ?: return null
+        val seconds = runCatching {
+            json.parseToJsonElement(body).jsonObject["serverTime"]?.jsonPrimitive?.contentOrNull
+                ?.toLongOrNull()
+        }.getOrNull() ?: return null
+        return seconds * 1000
+    }
+
+    private fun generateTotp(timestampMs: Long, secret: String): String {
+        val counter = (timestampMs / 1000) / 30
+        val counterBytes = ByteArray(8)
+        var remaining = counter
+        for (i in 7 downTo 0) {
+            counterBytes[i] = (remaining and 0xFF).toByte()
+            remaining = remaining ushr 8
+        }
+        val mac = Mac.getInstance("HmacSHA1")
+        mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA1"))
+        val hash = mac.doFinal(counterBytes)
+        val offset = hash[hash.size - 1].toInt() and 0x0F
+        val binary = ((hash[offset].toInt() and 0x7F) shl 24) or
+            ((hash[offset + 1].toInt() and 0xFF) shl 16) or
+            ((hash[offset + 2].toInt() and 0xFF) shl 8) or
+            (hash[offset + 3].toInt() and 0xFF)
+        return String.format(Locale.US, "%06d", binary % 1_000_000)
     }
 }

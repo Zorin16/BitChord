@@ -47,6 +47,13 @@ object SpotifyCanvas {
     private const val ALBUM_TRACKS_URL = "https://api.spotify.com/v1/albums"
     private const val CANVAS_URL = "https://spclient.wg.spotify.com/canvaz-cache/v0/canvases"
     private const val PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v1/query"
+    private const val PATHFINDER_V2_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
+
+    /** The web player's searchDesktop persisted-query ids (current, then previous). */
+    private val SEARCH_DESKTOP_HASHES = listOf(
+        "0dff51c99e552b992377a2a6f40d213dc42b62db86ca0bcf16cf3934aec1aae6",
+        "75bbf6bfcfdf85b8fc828417bfad92b7cd66bf7f556d85670f4da8292373ebec",
+    )
 
     /** The persisted query id for the web player's own track search. */
     private const val PATHFINDER_SEARCH_HASH =
@@ -61,48 +68,187 @@ object SpotifyCanvas {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val CANVAS_URL_REGEX = Regex("""https://[^"'\s\x00-\x1F]+\.cnvs\.mp4""")
 
-    private data class TrackHit(val uri: String, val title: String, val artist: String, val album: String?)
+    private data class TrackHit(
+        val uri: String,
+        val title: String,
+        val artist: String,
+        val album: String?,
+        val durationMs: Long = 0,
+    )
 
     private fun disabled(): Boolean = AppSettings.disableSpotifyCanvas.value
 
-    suspend fun search(title: String, artist: String, album: String?): CanvasArtwork? {
-        if (disabled()) return null
+    suspend fun search(
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long = 0,
+    ): CanvasArtwork? = searchWithReason(title, artist, album, durationMs).artwork
+
+    suspend fun searchWithReason(
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long = 0,
+    ): CanvasLookup {
+        if (disabled()) return CanvasLookup.miss(CanvasMissReason.DISABLED)
+        if (AppSettings.spotifySpdcToken.value.isBlank()) {
+            return CanvasLookup.miss(CanvasMissReason.NOT_CONNECTED)
+        }
         val token = SpotifyToken.accessToken()
         if (token == null) {
             Log.d(TAG, "no access token (cookie unset or mint failed); skipping")
-            return null
+            return CanvasLookup.miss(
+                if (SpotifyToken.spDcRejected) CanvasMissReason.TOKEN_REJECTED
+                else CanvasMissReason.FAILED,
+            )
         }
 
-        // Pathfinder first: it's the search the web player's own search box
-        // calls, and in practice the one this kind of token is reliably let
-        // near — the plain REST endpoint below answers some requests and
-        // 429s others in a pattern that hasn't been possible to pin down from
-        // outside Spotify. Kept as the fallback rather than dropped, since a
-        // client token failing to mint takes Pathfinder down with it but
-        // leaves REST still reachable.
-        if (disabled()) return null
-        val hit = searchViaPathfinder(title, artist, album, token)
-            ?: searchViaRest(title, artist, album, token)
+        // Morphe-style searchDesktop first (title + primary artist, first hit
+        // whose duration agrees), then the older searchTracks, then REST.
+        // The client token is optional on every one of these paths now: a
+        // failed mint no longer takes the whole source down with it.
+        if (disabled()) return CanvasLookup.miss(CanvasMissReason.DISABLED)
+        val hit = searchViaSearchDesktop(title, artist, durationMs, token)
+            ?: searchViaPathfinder(title, artist, album, durationMs, token)
+            ?: searchViaRest(title, artist, album, durationMs, token)
         if (hit == null) {
             Log.d(TAG, "no canvas for '$title' by '$artist' (no matching track found)")
-            return null
+            return CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
         }
 
-        if (disabled()) return null
+        if (disabled()) return CanvasLookup.miss(CanvasMissReason.DISABLED)
         val canvasUrl = fetchCanvasUrl(hit.uri, token)
         if (canvasUrl == null) {
             Log.d(TAG, "no canvas for '$title' by '$artist' (matched '${hit.title}', no clip)")
-            return null
+            return CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
         }
-        if (disabled()) return null
+        if (disabled()) return CanvasLookup.miss(CanvasMissReason.DISABLED)
         Log.d(TAG, "canvas for '${hit.title}' by '${hit.artist}'")
-        return CanvasArtwork(
-            url = canvasUrl,
-            title = hit.title,
-            artist = hit.artist,
-            album = hit.album,
-            source = CanvasSource.SPOTIFY,
+        return CanvasLookup.hit(
+            CanvasArtwork(
+                url = canvasUrl,
+                title = hit.title,
+                artist = hit.artist,
+                album = hit.album,
+                source = CanvasSource.SPOTIFY,
+                durationMs = hit.durationMs,
+            ),
         )
+    }
+
+    /**
+     * The web player's own desktop search, Morphe-style: title + primary
+     * artist as the term, and the first of the top results whose duration
+     * agrees with the playing track (unknown durations never reject). No
+     * all-artists or exact-album gate — that was rejecting collaborations.
+     */
+    private fun searchViaSearchDesktop(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        token: String,
+    ): TrackHit? {
+        val primaryArtist = artist.substringBefore(",").substringBefore(" feat").trim()
+            .ifBlank { artist }
+        val variables = buildJsonObject {
+            put("searchTerm", "$title $primaryArtist")
+            put("offset", 0)
+            put("limit", 5)
+            put("numberOfTopResults", 5)
+        }.toString()
+        for (hash in SEARCH_DESKTOP_HASHES) {
+            if (disabled()) return null
+            val extensions = buildJsonObject {
+                putJsonObject("persistedQuery") {
+                    put("version", 1)
+                    put("sha256Hash", hash)
+                }
+            }.toString()
+            val body = buildJsonObject {
+                put("operationName", "searchDesktop")
+                put("variables", json.parseToJsonElement(variables))
+                put("extensions", json.parseToJsonElement(extensions))
+            }.toString()
+            val request = Request.Builder()
+                .url(PATHFINDER_V2_URL)
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .apply { authHeaders(token).forEach { (name, value) -> header(name, value) } }
+                .header("App-platform", "WebPlayer")
+                .header("Accept", "application/json")
+                .build()
+            val (code, responseBody) = runCatching {
+                Http.client.newCall(request).execute().use { response ->
+                    response.code to if (response.isSuccessful) response.body?.string() else null
+                }
+            }.getOrDefault(-1 to null)
+            if (responseBody == null) {
+                Log.w(TAG, "searchDesktop failed, http $code")
+                continue
+            }
+            parseSearchDesktop(responseBody, title, artist, durationMs)?.let { return it }
+        }
+        return null
+    }
+
+    private fun parseSearchDesktop(
+        body: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+    ): TrackHit? {
+        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val data = root["data"]?.jsonObject ?: return null
+        val items = data["searchV2"]?.jsonObject?.get("tracks")?.jsonObject?.get("items")?.jsonArray
+            ?: data["searchV2"]?.jsonObject?.get("tracksV2")?.jsonObject?.get("items")?.jsonArray
+            ?: data["search"]?.jsonObject?.get("tracks")?.jsonObject?.get("items")?.jsonArray
+            ?: return null
+        for (element in items) {
+            val wrapper = element as? JsonObject ?: continue
+            val node = wrapper["data"]?.jsonObject
+                ?: wrapper["item"]?.jsonObject?.get("data")?.jsonObject
+                ?: wrapper["track"]?.jsonObject
+                ?: wrapper
+            val uri = node["uri"]?.jsonPrimitive?.contentOrNull
+                ?: node["id"]?.jsonPrimitive?.contentOrNull?.let { "spotify:track:$it" }
+                ?: continue
+            val hitDuration = node["trackDuration"]?.jsonObject
+                ?.get("totalMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0
+            if (durationMs > 0 && hitDuration > 0 &&
+                kotlin.math.abs(durationMs - hitDuration) > CanvasArtwork.DURATION_TOLERANCE_MS
+            ) continue
+            val hitTitle = node["name"]?.jsonPrimitive?.contentOrNull ?: title
+            val hitArtists = artistNames(node)
+            return TrackHit(
+                uri = uri,
+                title = hitTitle,
+                artist = hitArtists.joinToString(", ").ifBlank { artist },
+                album = null,
+                durationMs = hitDuration,
+            )
+        }
+        return null
+    }
+
+    private fun artistNames(node: JsonObject): List<String> {
+        node["artists"]?.let { artists ->
+            runCatching {
+                artists.jsonArray.mapNotNull {
+                    it.jsonObject["name"]?.jsonPrimitive?.contentOrNull
+                }
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+            runCatching {
+                artists.jsonObject["items"]?.jsonArray?.mapNotNull {
+                    it.jsonObject["profile"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+                }
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+            runCatching {
+                artists.jsonObject["edges"]?.jsonArray?.mapNotNull {
+                    it.jsonObject["node"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+                }
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return emptyList()
     }
 
     /**
@@ -114,13 +260,16 @@ object SpotifyCanvas {
      * the same way [firstTrackUri] trusts an album's own track listing rather
      * than re-checking it.
      */
-    private fun searchViaPathfinder(title: String, artist: String, album: String?, token: String): TrackHit? {
+    private fun searchViaPathfinder(
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+        token: String,
+    ): TrackHit? {
         if (disabled()) return null
+        // Client token optional: bearer-only still goes out (Morphe-style).
         val clientToken = SpotifyToken.clientToken()
-        if (clientToken == null) {
-            Log.d(TAG, "no client token; skipping pathfinder search")
-            return null
-        }
         val searchTerm = listOfNotNull(title, artist, album).joinToString(" ")
         val variables = buildJsonObject {
             put("searchTerm", searchTerm)
@@ -144,13 +293,13 @@ object SpotifyCanvas {
             .build()
             .toString()
 
-        val headers = mapOf(
-            "Authorization" to "Bearer $token",
-            "Client-Token" to clientToken,
-            "App-platform" to "WebPlayer",
-            "Accept" to "application/json",
-            "User-Agent" to CANVAS_UA,
-        )
+        val headers = buildMap {
+            put("Authorization", "Bearer $token")
+            clientToken?.let { put("Client-Token", it) }
+            put("App-platform", "WebPlayer")
+            put("Accept", "application/json")
+            put("User-Agent", CANVAS_UA)
+        }
         if (disabled()) return null
         val (code, body) = canvasGetWithStatus(url, headers)
         if (disabled()) return null
@@ -159,27 +308,31 @@ object SpotifyCanvas {
             return null
         }
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-        val firstItem = root?.get("data")?.jsonObject
+        val items = root?.get("data")?.jsonObject
             ?.get("searchV2")?.jsonObject
             ?.get("tracksV2")?.jsonObject
             ?.get("items")?.jsonArray
-            ?.firstOrNull()
-            ?.jsonObject?.get("item")?.jsonObject
-            ?.get("data")?.jsonObject
-        if (firstItem == null) {
+        if (items.isNullOrEmpty()) {
             Log.w(TAG, "pathfinder response had no hit (http $code): ${body.take(200)}")
             return null
         }
-        val uri = firstItem["uri"]?.jsonPrimitive?.contentOrNull
-            ?: firstItem["id"]?.jsonPrimitive?.contentOrNull?.let { "spotify:track:$it" }
-        if (uri == null) {
-            Log.w(TAG, "pathfinder hit had neither uri nor id")
-            return null
+        for (element in items) {
+            val node = (element as? JsonObject)?.get("item")?.jsonObject
+                ?.get("data")?.jsonObject ?: continue
+            val uri = node["uri"]?.jsonPrimitive?.contentOrNull
+                ?: node["id"]?.jsonPrimitive?.contentOrNull?.let { "spotify:track:$it" }
+                ?: continue
+            val hitDuration = node["trackDuration"]?.jsonObject
+                ?.get("totalMilliseconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0
+            if (durationMs > 0 && hitDuration > 0 &&
+                kotlin.math.abs(durationMs - hitDuration) > CanvasArtwork.DURATION_TOLERANCE_MS
+            ) continue
+            return TrackHit(uri, title, artist, album, hitDuration)
         }
-        return TrackHit(uri, title, artist, album)
+        return null
     }
 
-    private fun searchViaRest(title: String, artist: String, album: String?, token: String): TrackHit? {
+    private fun searchViaRest(title: String, artist: String, album: String?, durationMs: Long, token: String): TrackHit? {
         if (disabled()) return null
         val query = listOfNotNull(title, artist, album).joinToString(" ")
         val url = SEARCH_URL.toHttpUrl().newBuilder()
@@ -215,10 +368,14 @@ object SpotifyCanvas {
                 ?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }
                 .orEmpty()
             if (!isMatch(trackTitle, artists, title, artist)) continue
+            val hitDuration = track["duration_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0
+            if (durationMs > 0 && hitDuration > 0 &&
+                kotlin.math.abs(durationMs - hitDuration) > CanvasArtwork.DURATION_TOLERANCE_MS
+            ) continue
 
             val uri = track["uri"]?.jsonPrimitive?.contentOrNull ?: continue
             val albumName = track["album"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
-            return TrackHit(uri, trackTitle, artists.joinToString(", ").ifBlank { artist }, albumName)
+            return TrackHit(uri, trackTitle, artists.joinToString(", ").ifBlank { artist }, albumName, hitDuration)
         }
         return null
     }
@@ -301,12 +458,18 @@ object SpotifyCanvas {
         return headers
     }
 
+    /**
+     * Morphe-style soft match: title exact-or-containing, primary artist
+     * credited. Every-credit exactness rejected collaborations.
+     */
     private fun isMatch(gotName: String, gotArtists: List<String>, wantName: String, wantArtist: String): Boolean {
-        if (gotName.normalizeForMatch() != wantName.normalizeForMatch()) return false
-        val wanted = splitArtists(wantArtist)
+        val got = gotName.normalizeForMatch()
+        val want = wantName.normalizeForMatch()
+        if (got.isBlank() || want.isBlank()) return false
+        if (got != want && !got.contains(want) && !want.contains(got)) return false
+        val primary = splitArtists(wantArtist).firstOrNull() ?: return false
         val credited = gotArtists.map { it.normalizeForMatch() }.filter { it.isNotBlank() }
-        if (wanted.isEmpty() || credited.isEmpty()) return false
-        return wanted.all { want -> credited.any { it == want } }
+        return credited.isEmpty() || credited.any { it == primary }
     }
 
     // ---- Pathfinder: the `canvas` GraphQL query ------------------------

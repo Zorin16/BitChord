@@ -871,6 +871,14 @@
     <string name="lyrics_share_gradient">Gradient</string>
     <string name="lyrics_share_apple_canvas" translatable="false">Apple</string>
     <string name="lyrics_share_spotify_canvas" translatable="false">Spotify</string>
+    <string name="lyrics_share_yandex_canvas" translatable="false">Yandex</string>
+    <string name="canvas_reason_not_connected">%1$s: connect Spotify in Settings to use its Canvas</string>
+    <string name="canvas_reason_token_rejected">%1$s: Spotify session was refused — reconnect Spotify in Settings</string>
+    <string name="canvas_reason_disabled">%1$s: turned off in Settings</string>
+    <string name="canvas_reason_not_found">%1$s: no animated cover found for this song</string>
+    <string name="canvas_reason_failed">%1$s: search failed — check your connection</string>
+    <string name="canvas_reason_region_blocked">%1$s: not available in your country</string>
+    <string name="canvas_retry">Retry</string>
     <string name="lyrics_share_show_logo">Show BitChord logo</string>
     <string name="lyrics_share_no_audio_title">No audio for this video</string>
     <string name="lyrics_share_no_audio">Couldn\'t read this song\'s audio. Share the video without sound, or close?</string>

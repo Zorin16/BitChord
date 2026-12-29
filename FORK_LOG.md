@@ -274,3 +274,42 @@ easily exhausted behind carrier NAT) — was swallowed and shown as
 - Version 1.13.9 (58), same stable signing key, label "BitChord ++".
   Note: a phone whose check is failing cannot receive this fix by OTA;
   one manual install from the release page is needed, then OTA works.
+
+## Batch 14 — Morphe-style Canvas incl. Yandex (v1.13.10)
+Loda confirmed using the Morphe animated-artwork technique throughout,
+including Yandex. Approach adapted, code written for this codebase;
+NOTICE carries the GPL-3.0 Section 7 terms and the ViviMusic Xten
+lineage credit for the Apple scoring approach. No Morphe name/logo used.
+- Matching softened everywhere: primary artist credited + title
+  exact-or-containing + duration within 5s when both sides state one.
+  The all-credited-artists and exact-album gates are gone (album is a
+  scoring signal inside providers only) — collaborations and
+  single/deluxe editions were being rejected while a clip existed.
+  Wrong-clip risk accepted by Loda with the Morphe technique.
+- Sources sequential, preferred first, first hit wins. Default order:
+  Apple -> Yandex -> Tidal -> Community -> Spotify; Spotify-first
+  setting puts Spotify ahead of Apple. Yandex Music video shots are a
+  new no-account source (portrait MP4, scored search, best track
+  decides); HTTP 451 region-block disables it for the process and is
+  reported as such. Yandex has no album lookup, so album pages keep
+  the previous four sources.
+- Spotify: searchDesktop (title + primary artist, first duration
+  match) ahead of the older searchTracks and REST paths; client token
+  optional on every path. Token mint keeps the WebView harvest first,
+  with a Morphe-style TOTP fallback whose secret refreshes hourly from
+  the public spot-secrets dictionary. A refused session cookie is
+  recorded and surfaced instead of silent grey.
+- Apple: device storefront then US storefront, and a second pass
+  without the album in the term; duration checked against
+  durationInMillis.
+- Cache: hits remembered on disk (40 lookups, canvas-lookups.json;
+  clip bytes already in CanvasCache), misses only 10 minutes — a miss
+  is never final until restart anymore.
+- Share sheet: Apple/Spotify/Yandex buttons fill in independently as
+  each search lands (no source waits on another); greyed sources show
+  the reason underneath (connect Spotify / session refused / turned
+  off / not found / search failed / not available in your country)
+  with a Retry for failed searches, animated in/out.
+- Version 1.13.10 (59), same stable signing key, label "BitChord ++".
+  Yandex availability from Pakistan is untested (451 from the build
+  machine's network); device test decides.

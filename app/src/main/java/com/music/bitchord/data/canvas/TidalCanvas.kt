@@ -134,18 +134,20 @@ object TidalCanvas {
         return null
     }
 
-    /** Exact on the name, and every credited artist we asked for present. */
+    /** Morphe-style soft match: title exact-or-containing, primary artist credited. */
     private fun isMatch(
         gotName: String,
         gotArtists: List<String>,
         wantName: String,
         wantArtist: String,
     ): Boolean {
-        if (gotName.normalizeForMatch() != wantName.normalizeForMatch()) return false
-        val wanted = splitArtists(wantArtist)
+        val got = gotName.normalizeForMatch()
+        val want = wantName.normalizeForMatch()
+        if (got.isBlank() || want.isBlank()) return false
+        if (got != want && !got.contains(want) && !want.contains(got)) return false
+        val primary = splitArtists(wantArtist).firstOrNull() ?: return false
         val credited = gotArtists.map { it.normalizeForMatch() }.filter { it.isNotBlank() }
-        if (wanted.isEmpty() || credited.isEmpty()) return false
-        return wanted.all { want -> credited.any { it == want } }
+        return credited.isEmpty() || credited.any { it == primary }
     }
 
     /**

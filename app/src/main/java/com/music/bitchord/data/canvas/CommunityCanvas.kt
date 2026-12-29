@@ -54,10 +54,11 @@ object CommunityCanvas {
             val listed = entry.album.normalizeForMatch()
             val titleOk = song.isNotBlank() &&
                 (wantTitle.contains(song) || song.contains(wantTitle))
-            val artistOk = credited.isNotBlank() &&
-                (wantArtist.contains(credited) || credited.contains(wantArtist))
-            val albumOk = listed.isBlank() || wantAlbum.isNullOrBlank() || listed == wantAlbum
-            titleOk && artistOk && albumOk
+            val primary = splitArtists(artist).firstOrNull().orEmpty()
+            val artistOk = credited.isNotBlank() && primary.isNotBlank() &&
+                (credited.contains(primary) || primary.contains(credited))
+            // Album is a scoring hint elsewhere, never a gate (Morphe-style).
+            titleOk && artistOk
         } ?: return null
 
         Log.d(TAG, "manifest hit for '${hit.song}' by '${hit.artist}'")
