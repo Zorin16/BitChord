@@ -684,6 +684,12 @@
           Downloads. Not exported: it is started by the app and by its own
           cancel action, and nothing outside has any business queueing work.
         -->
+        <!-- Selected-lyrics share video rendering in the background. -->
+        <service
+            android:name=".ui.player.LyricsShareRenderService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <service
             android:name=".download.DownloadService"
             android:exported="false"

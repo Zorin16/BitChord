@@ -1,6 +1,7 @@
 package com.music.bitchord.ui.player
 
 import android.content.Intent
+import android.widget.Toast
 import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import androidx.compose.ui.draw.blur
@@ -9,6 +10,11 @@ import com.music.bitchord.data.canvas.CanvasRepository
 import com.music.bitchord.data.canvas.CanvasSource
 import com.music.bitchord.ui.screens.SegmentedControl
 import java.io.File
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
@@ -25,9 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -104,11 +108,11 @@ internal fun AndroidLyricsShareSheet(
 
     var image by remember(request) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(request) { mutableStateOf(false) }
-    // Synced lines but no readable audio: the user chooses — share the
-    // silent video anyway, or close the whole share. [pendingAction] is
-    // what they tapped (Save or Share) when the choice came up.
-    var audioChoice by remember(request) { mutableStateOf(false) }
-    var pendingAction by remember(request) { mutableStateOf<PendingShareAction?>(null) }
+    // The encode the reader picked last time, Recommended until they change it.
+    val shareWidth by AppSettings.lyricsShareWidth.collectAsStateWithLifecycle()
+    val shareFps by AppSettings.lyricsShareFps.collectAsStateWithLifecycle()
+    val shareBitrate by AppSettings.lyricsShareBitrateMbps.collectAsStateWithLifecycle()
+    val quality = ShareVideoQuality(shareWidth, shareFps, shareBitrate)
     var saved by remember(request) { mutableStateOf(false) }
     // The 9:16 story is what these are mostly made for, so it is where the
     // sheet opens; the card cut to its lines is one tap away.
@@ -156,8 +160,6 @@ internal fun AndroidLyricsShareSheet(
         image = null
         painter = null
         failed = false
-        audioChoice = false
-        pendingAction = null
         saved = false
         runCatching {
             val paint = lyricsCardPainter(context, request, story, showLogo, transparent = clip != null)
@@ -166,36 +168,28 @@ internal fun AndroidLyricsShareSheet(
         }.onFailure { failed = true }
     }
 
-    // One export per look, reused by Save and Share alike.
-    var exporting by remember(request) { mutableStateOf(false) }
-    var exportProgress by remember(request) { mutableStateOf<Int?>(null) }
-    var exported by remember(request) { mutableStateOf<Pair<Any, File>?>(null) }
-    suspend fun videoFile(action: PendingShareAction, allowSilent: Boolean = false): File? {
-        val look = listOf(clip, story, showLogo)
-        exported?.takeIf { it.first == look && it.second.exists() }?.let { return it.second }
-        exporting = true
-        exportProgress = 0
-        return try {
-            // The export lays its own background — the clip, or the backdrop —
-            // so the card it is handed is always the bare one.
-            val overlay = lyricsCardPainter(context, request, story, showLogo, transparent = true)
-            when (val result = exportLyricsVideo(
-                context, request, clip, overlay, portrait = story, allowSilent = allowSilent,
-            ) { progress ->
-                exportProgress = progress
-            }) {
-                is LyricsVideoExport.Done -> result.file.also { exported = look to it }
-                LyricsVideoExport.AudioUnavailable -> {
-                    pendingAction = action
-                    audioChoice = true
-                    null
-                }
-                LyricsVideoExport.Failed -> null
-            }
-        } finally {
-            exporting = false
-            exportProgress = null
-        }
+    // The video renders in the background: the sheet closes, playback and
+    // browsing carry on, and a notification offers Share/Save when it is
+    // ready. One render at a time.
+    fun startBackgroundRender(saveWhenDone: Boolean) {
+        val started = LyricsShareRenderService.start(
+            context,
+            LyricsShareRenderService.RenderJob(
+                request = request,
+                clip = clip,
+                story = story,
+                showLogo = showLogo,
+                quality = quality,
+                saveWhenDone = saveWhenDone,
+            ),
+        )
+        Toast.makeText(
+            context,
+            if (started) R.string.lyrics_share_background_started
+            else R.string.lyrics_share_background_busy,
+            Toast.LENGTH_SHORT,
+        ).show()
+        if (started) onDismiss()
     }
 
     PlayerDrawer(
@@ -285,12 +279,10 @@ internal fun AndroidLyricsShareSheet(
                     // As dark as the export's: about the player's own backdrop.
                     Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = CLIP_SCRIM)))
                     CardPreview(painter, bitmap, timeline.takeIf { isVideo }, Modifier.matchParentSize())
-                    if (exporting) ExportSpinner(exportProgress)
                 }
             } else {
                 Box(modifier = preview, contentAlignment = Alignment.Center) {
                     CardPreview(painter, bitmap, timeline.takeIf { isVideo }, Modifier.matchParentSize())
-                    if (exporting) ExportSpinner(exportProgress)
                 }
             }
 
@@ -334,6 +326,77 @@ internal fun AndroidLyricsShareSheet(
                 IosSwitch(checked = showLogo, onCheckedChange = null)
             }
 
+            AnimatedVisibility(
+                visible = isVideo,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.lyrics_share_quality),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                    )
+                    ShareAction(
+                        label = stringResource(R.string.lyrics_share_recommended),
+                        icon = Icons.Rounded.Download,
+                        accent = quality == ShareVideoQuality.RECOMMENDED,
+                        enabled = true,
+                        plainFill = PlainFill,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            haptics.play(Haptic.Tap)
+                            val r = ShareVideoQuality.RECOMMENDED
+                            AppSettings.setLyricsShareQuality(r.width, r.fps, r.bitrateMbps)
+                        },
+                    )
+                    Text(
+                        text = stringResource(R.string.lyrics_share_recommended_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                    )
+                    QualityRow(
+                        label = stringResource(R.string.lyrics_share_resolution),
+                        options = listOf("720p", "1080p"),
+                        selected = if (quality.width >= 1080) 1 else 0,
+                    ) { AppSettings.setLyricsShareQuality(if (it == 1) 1080 else 720, quality.fps, quality.bitrateMbps) }
+                    QualityRow(
+                        label = stringResource(R.string.lyrics_share_fps),
+                        options = listOf("30 fps", "60 fps"),
+                        selected = if (quality.fps >= 60) 1 else 0,
+                    ) { AppSettings.setLyricsShareQuality(quality.width, if (it == 1) 60 else 30, quality.bitrateMbps) }
+                    QualityRow(
+                        label = stringResource(R.string.lyrics_share_bitrate),
+                        options = listOf("2 Mbps", "3 Mbps", "4 Mbps", "10 Mbps"),
+                        selected = listOf(2, 3, 4, 10).indexOf(quality.bitrateMbps).coerceAtLeast(0),
+                    ) { AppSettings.setLyricsShareQuality(quality.width, quality.fps, listOf(2, 3, 4, 10)[it]) }
+                    val durationMs = timeline?.durationMs ?: 10_000L
+                    Text(
+                        text = stringResource(
+                            R.string.lyrics_share_estimate,
+                            formatBytes(quality.estimatedBytes(durationMs)),
+                            formatDuration(durationMs),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                    )
+                    if (shareTimelineTruncated(request.lines)) {
+                        Text(
+                            text = stringResource(R.string.lyrics_share_truncated),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                        )
+                    }
+                }
+            }
+
             if (failed) {
                 Text(
                     text = stringResource(R.string.couldnt_draw_picture),
@@ -352,42 +415,31 @@ internal fun AndroidLyricsShareSheet(
                     label = stringResource(R.string.save),
                     icon = Icons.Rounded.Download,
                     accent = false,
-                    enabled = image != null && !exporting && !saving,
+                    enabled = image != null && !saving,
                     plainFill = PlainFill,
                     modifier = Modifier.weight(1f),
-                    // Once the file is in the gallery the button says so
-                    // itself — a check and "Saved!" — so the line under the
-                    // card does not have to. Until then it says it's working.
                     saved = saved,
                     savedLabel = stringResource(R.string.saved_bang),
                     busy = saving,
-                    busyLabel = if (exportProgress != null && exportProgress!! > 0) {
-                        stringResource(R.string.save)
-                    } else {
-                        stringResource(R.string.lyrics_share_saving)
-                    },
-                    progress = if (saving) exportProgress else null,
+                    busyLabel = stringResource(R.string.lyrics_share_saving),
                     onClick = {
                         val drawn = image
                         if (drawn != null) {
                             haptics.play(Haptic.Tap)
-                            saved = false
-                            audioChoice = false
-        pendingAction = null
-                            saving = true
-                            scope.launch {
-                                val done = try {
-                                    if (isVideo) {
-                                        val video = videoFile(PendingShareAction.SAVE)
-                                        video != null && saveVideoToGallery(context, video, request.song.title)
-                                    } else {
+                            if (isVideo) {
+                                startBackgroundRender(saveWhenDone = true)
+                            } else {
+                                saved = false
+                                saving = true
+                                scope.launch {
+                                    val done = try {
                                         saveToGallery(context, drawn, request.song.title, LYRICS_FILE_PREFIX)
+                                    } finally {
+                                        saving = false
                                     }
-                                } finally {
-                                    saving = false
+                                    if (!done) failed = true
+                                    saved = done
                                 }
-                                if (!done && !audioChoice) failed = true
-                                saved = done
                             }
                         }
                     },
@@ -396,34 +448,25 @@ internal fun AndroidLyricsShareSheet(
                     label = stringResource(R.string.share),
                     icon = Icons.Rounded.IosShare,
                     accent = true,
-                    enabled = image != null && !exporting && !saving,
+                    enabled = image != null && !saving,
                     modifier = Modifier.weight(1f),
-                    busy = exporting && !saving,
-                    busyLabel = if (exportProgress != null && exportProgress!! > 0) {
-                        stringResource(R.string.share)
-                    } else {
-                        stringResource(R.string.lyrics_share_saving)
-                    },
-                    progress = if (exporting && !saving) exportProgress else null,
                     onClick = {
                         val drawn = image
                         if (drawn != null) {
                             haptics.play(Haptic.Tap)
-                            audioChoice = false
-        pendingAction = null
-                            scope.launch {
-                                val send = if (isVideo) {
-                                    videoFile(PendingShareAction.SHARE)?.let { shareVideoIntent(context, it) }
-                                } else {
-                                    cacheForSharing(context, drawn, LYRICS_FILE_NAME)?.let(::sendIntent)
-                                }
-                                if (send == null) {
-                                    if (!audioChoice) failed = true
-                                    saved = false
-                                } else {
-                                    context.startActivity(
-                                        Intent.createChooser(send, context.getString(R.string.share_your_lyrics)),
-                                    )
+                            if (isVideo) {
+                                startBackgroundRender(saveWhenDone = false)
+                            } else {
+                                scope.launch {
+                                    val send = cacheForSharing(context, drawn, LYRICS_FILE_NAME)?.let(::sendIntent)
+                                    if (send == null) {
+                                        failed = true
+                                        saved = false
+                                    } else {
+                                        context.startActivity(
+                                            Intent.createChooser(send, context.getString(R.string.share_your_lyrics)),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -432,68 +475,7 @@ internal fun AndroidLyricsShareSheet(
             }
         }
     }
-
-    // All audio routes failed: exactly two choices, nothing shared silently
-    // behind the user's back.
-    if (audioChoice) {
-        AlertDialog(
-            onDismissRequest = { audioChoice = false },
-            title = { Text(stringResource(R.string.lyrics_share_no_audio_title)) },
-            text = { Text(stringResource(R.string.lyrics_share_no_audio)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    haptics.play(Haptic.Tap)
-                    audioChoice = false
-                    val action = pendingAction
-                    pendingAction = null
-                    scope.launch {
-                        when (action) {
-                            PendingShareAction.SAVE -> {
-                                saving = true
-                                val done = try {
-                                    val video = videoFile(PendingShareAction.SAVE, allowSilent = true)
-                                    video != null && saveVideoToGallery(context, video, request.song.title)
-                                } finally {
-                                    saving = false
-                                }
-                                if (!done) failed = true
-                                saved = done
-                            }
-                            PendingShareAction.SHARE -> {
-                                val send = videoFile(PendingShareAction.SHARE, allowSilent = true)
-                                    ?.let { shareVideoIntent(context, it) }
-                                if (send == null) {
-                                    failed = true
-                                    saved = false
-                                } else {
-                                    context.startActivity(
-                                        Intent.createChooser(send, context.getString(R.string.share_your_lyrics)),
-                                    )
-                                }
-                            }
-                            null -> Unit
-                        }
-                    }
-                }) {
-                    Text(stringResource(R.string.lyrics_share_silent_anyway))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    haptics.play(Haptic.Tap)
-                    audioChoice = false
-                    pendingAction = null
-                    onDismiss()
-                }) {
-                    Text(stringResource(R.string.lyrics_share_close))
-                }
-            },
-        )
-    }
 }
-
-/** What the user tapped when the no-audio choice came up. */
-private enum class PendingShareAction { SAVE, SHARE }
 
 /**
  * Two names, deliberately not the Replay's.
@@ -515,39 +497,6 @@ private enum class ShareBackground(@param:StringRes val label: Int, val source: 
 
     /** The player's clip when it came from Tidal or the community index: offered only then. */
     OTHER(R.string.lyrics_share_canvas, CanvasSource.OTHER),
-}
-
-/** Over the preview while the video is being made. */
-@Composable
-private fun ExportSpinner(progress: Int? = null) {
-    Box(
-        modifier = Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(Color.Black.copy(alpha = 0.55f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (progress != null && progress > 0) {
-            CircularProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier.size(36.dp),
-                strokeWidth = 3.dp,
-                color = Color.White,
-            )
-            Text(
-                text = "$progress%",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
-        } else {
-            CircularProgressIndicator(
-                modifier = Modifier.size(26.dp),
-                strokeWidth = 2.5.dp,
-                color = Color.White.copy(alpha = 0.85f),
-            )
-        }
-    }
 }
 
 /**
@@ -607,3 +556,33 @@ private val PREVIEW_BLUR = 10.dp
 /** One fill for the sheet's plain controls: the story button, Save and the logo row. */
 private val PlainFill = Color.White.copy(alpha = 0.10f)
 private const val LYRICS_FILE_PREFIX = "bitchord-lyrics"
+
+/** One labelled quality choice: resolution, frame rate, or bitrate. */
+@Composable
+private fun QualityRow(
+    label: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.padding(start = 4.dp),
+        )
+        SegmentedControl(options = options, selectedIndex = selected, onSelect = onSelect)
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000L -> "%.1f GB".format(bytes / 1e9)
+    bytes >= 1_000_000L -> "%.0f MB".format(bytes / 1e6)
+    else -> "%.0f KB".format(bytes / 1e3)
+}
+
+private fun formatDuration(durationMs: Long): String {
+    val seconds = (durationMs / 1000).coerceAtLeast(1)
+    return if (seconds >= 60) "${seconds / 60}m ${seconds % 60}s" else "${seconds}s"
+}

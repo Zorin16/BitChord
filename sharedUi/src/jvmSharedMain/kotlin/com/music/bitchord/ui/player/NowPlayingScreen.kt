@@ -2949,6 +2949,9 @@ fun NowPlayingScreen(
                                         !lyricPicker.overBudget,
                                     onCancel = lyricPicker.cancel,
                                     onShare = lyricPicker.share,
+                                    usedChars = lyricPicker.usedChars,
+                                    charLimit = lyricPicker.charLimit,
+                                    onCharLimitChange = lyricPicker.setCharLimit,
                                     hazeState = queueHaze,
                                 )
                             },
@@ -4762,6 +4765,9 @@ fun NowPlayingScreen(
                                         !lyricPicker.overBudget,
                                     onCancel = lyricPicker.cancel,
                                     onShare = lyricPicker.share,
+                                    usedChars = lyricPicker.usedChars,
+                                    charLimit = lyricPicker.charLimit,
+                                    onCharLimitChange = lyricPicker.setCharLimit,
                                     hazeState = queueHaze,
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )

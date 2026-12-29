@@ -308,6 +308,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     // desktop has no answer to it, so it never sees the pick mode at all.
     override val lyricsShareAvailable: Boolean get() = true
 
+    override val lyricsShareCharLimit: StateFlow<Int> get() = AppSettings.lyricsShareCharLimit
+
+    override fun setLyricsShareCharLimit(value: Int) = AppSettings.setLyricsShareCharLimit(value)
+
     @Composable
     override fun LyricsShareSheet(
         hazeState: HazeState,

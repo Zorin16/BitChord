@@ -188,6 +188,11 @@ interface PlayerHost {
      */
     val lyricsShareAvailable: Boolean get() = false
 
+    /** Characters of picked lyrics one share may hold; the reader sets it in the pick bar. */
+    val lyricsShareCharLimit: StateFlow<Int> get() = DefaultShareCharLimit
+
+    fun setLyricsShareCharLimit(value: Int) = Unit
+
     /**
      * The picked lines, drawn as a picture this platform can write out and send.
      * Absent, and so never called, where [lyricsShareAvailable] is false.
@@ -197,6 +202,8 @@ interface PlayerHost {
 }
 
 private val NoCast = MutableStateFlow(CastUi())
+
+private val DefaultShareCharLimit = MutableStateFlow(500)
 
 private val DefaultVideoAspect = MutableStateFlow(16f / 9f)
 

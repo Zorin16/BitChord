@@ -602,6 +602,14 @@ object AppSettings {
     /** Draws the BitChord mark at the top of a shared lyrics card. */
     val lyricsCardLogo = MutableStateFlow(true)
 
+    /** How many characters of picked lyrics one share may hold (250–2000). */
+    val lyricsShareCharLimit = MutableStateFlow(500)
+
+    /** Share-video quality, remembered across shares; defaults are the Recommended preset. */
+    val lyricsShareWidth = MutableStateFlow(720)
+    val lyricsShareFps = MutableStateFlow(30)
+    val lyricsShareBitrateMbps = MutableStateFlow(3)
+
     val showQueueHistory = MutableStateFlow(false)
 
     /** Swiping a song row plays it next instead of adding it to the end of the queue. */
@@ -1340,6 +1348,10 @@ object AppSettings {
         hideSongStatus.value = prefs.getBoolean(KEY_HIDE_SONG_STATUS, false)
         hideLyricsPreview.value = prefs.getBoolean(KEY_HIDE_LYRICS_PREVIEW, false)
         lyricsCardLogo.value = prefs.getBoolean(KEY_LYRICS_CARD_LOGO, true)
+        lyricsShareCharLimit.value = prefs.getInt(KEY_LYRICS_SHARE_CHAR_LIMIT, 500).coerceIn(250, 2000)
+        lyricsShareWidth.value = prefs.getInt(KEY_LYRICS_SHARE_WIDTH, 720)
+        lyricsShareFps.value = prefs.getInt(KEY_LYRICS_SHARE_FPS, 30)
+        lyricsShareBitrateMbps.value = prefs.getInt(KEY_LYRICS_SHARE_BITRATE, 3)
         showQueueHistory.value = prefs.getBoolean(KEY_SHOW_QUEUE_HISTORY, false)
         swipeToPlayNext.value = prefs.getBoolean(KEY_SWIPE_TO_PLAY_NEXT, false)
         dontRepeatSuggestions.value = prefs.getBoolean(KEY_DONT_REPEAT_SUGGESTIONS, false)
@@ -1915,6 +1927,23 @@ object AppSettings {
     fun setLyricsCardLogo(value: Boolean) {
         lyricsCardLogo.value = value
         prefs.edit().putBoolean(KEY_LYRICS_CARD_LOGO, value).apply()
+    }
+
+    fun setLyricsShareCharLimit(value: Int) {
+        val clamped = value.coerceIn(250, 2000)
+        lyricsShareCharLimit.value = clamped
+        prefs.edit().putInt(KEY_LYRICS_SHARE_CHAR_LIMIT, clamped).apply()
+    }
+
+    fun setLyricsShareQuality(width: Int, fps: Int, bitrateMbps: Int) {
+        lyricsShareWidth.value = width
+        lyricsShareFps.value = fps
+        lyricsShareBitrateMbps.value = bitrateMbps
+        prefs.edit()
+            .putInt(KEY_LYRICS_SHARE_WIDTH, width)
+            .putInt(KEY_LYRICS_SHARE_FPS, fps)
+            .putInt(KEY_LYRICS_SHARE_BITRATE, bitrateMbps)
+            .apply()
     }
 
     fun setShowQueueHistory(value: Boolean) {
@@ -2908,6 +2937,10 @@ object AppSettings {
     private const val KEY_HIDE_SONG_STATUS = "hide_song_status"
     private const val KEY_HIDE_LYRICS_PREVIEW = "hide_lyrics_preview"
     private const val KEY_LYRICS_CARD_LOGO = "lyrics_card_logo"
+    private const val KEY_LYRICS_SHARE_CHAR_LIMIT = "lyrics_share_char_limit"
+    private const val KEY_LYRICS_SHARE_WIDTH = "lyrics_share_width"
+    private const val KEY_LYRICS_SHARE_FPS = "lyrics_share_fps"
+    private const val KEY_LYRICS_SHARE_BITRATE = "lyrics_share_bitrate_mbps"
     private const val KEY_SHOW_QUEUE_HISTORY = "show_queue_history"
     private const val KEY_SWIPE_TO_PLAY_NEXT = "swipe_to_play_next"
     private const val KEY_DONT_REPEAT_SUGGESTIONS = "dont_repeat_suggestions"

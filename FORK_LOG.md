@@ -225,3 +225,32 @@ just before the ⋮, and nothing at all where no lyrics are attached.
 - Embedding (or undoing) lyrics invalidates the remembered answers, so the
   pill follows the file without an app restart.
 - Version 1.13.7 (56), same stable signing key, label "BitChord ++".
+
+## Batch 12 — share limit, background render, quality options (v1.13.8)
+Loda confirmed three changes to the selected-lyrics share (the full-song
+share idea was dropped first, over file size):
+- Character limit: was a fixed 250. Now the reader's own, 250–2000,
+  default 500, set by tapping the count in the pick bar (slider dialog,
+  persisted). The pick bar shows used/limit. Card/story type ladders run
+  down to 20 so a 2000-character pick still fits the frame. The clip
+  length guard rose 180s -> 360s, and a pick past it is warned about in
+  the sheet instead of being cut quietly.
+- Background render: Save/Share on a video now hands the job to
+  `LyricsShareRenderService` (foreground service, adapted from the
+  dropped full-song attempt in the stash) and closes the sheet — playback
+  and browsing carry on. Progress notification with Cancel, one render
+  at a time; ready notification carries Share (tap or action) and Save,
+  and a Save tap saves to the gallery automatically when done. Audio
+  failure still offers exactly "Share silent video" / "Close", now as
+  notification actions; never a quiet silent fallback. Image share is
+  unchanged and immediate.
+- Quality options in the sheet (video only, animated in/out, persisted):
+  a labelled Recommended preset (720p · 30 fps · 3 Mbps, acceptable
+  anywhere, sensible file size) plus the reader's own resolution
+  (720p/1080p), frame rate (30/60) and bitrate (2/3/4/10 Mbps), with an
+  estimated file size and duration before rendering. The card is still
+  drawn at 1080 and scaled down after the overlay for 720p. This
+  replaces the old fixed 1080/60/10 Mbps encode; Recommended is the
+  default until changed.
+- No new dependency; APK +24 KB over v1.13.7.
+- Version 1.13.8 (57), same stable signing key, label "BitChord ++".

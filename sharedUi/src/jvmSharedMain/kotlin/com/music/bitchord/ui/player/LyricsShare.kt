@@ -15,11 +15,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +42,9 @@ import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.cancel
+import com.music.bitchord.sharedui.resources.lyrics_share_char_limit
+import com.music.bitchord.sharedui.resources.lyrics_share_char_limit_value
+import com.music.bitchord.sharedui.resources.lyrics_share_limit_ok
 import com.music.bitchord.sharedui.resources.lyrics_share_pick_limit
 import com.music.bitchord.sharedui.resources.share
 import com.music.bitchord.ui.haptics.Haptic
@@ -102,7 +109,11 @@ data class LyricsShareRequest(
  * instead: the line is not added, and the bar says why. Nothing already picked
  * is ever dropped.
  */
-const val SHARE_CARD_CHAR_BUDGET = 250
+const val SHARE_CARD_CHAR_BUDGET = 500
+
+/** The reader's own limit may sit anywhere in here; see the pick bar's setting. */
+const val SHARE_CHAR_LIMIT_MIN = 250
+const val SHARE_CHAR_LIMIT_MAX = 2000
 
 /**
  * Whether a line of [text] can still join a card already holding [taken]
@@ -114,8 +125,8 @@ const val SHARE_CARD_CHAR_BUDGET = 250
  * pickable or not depending on a toggle that has nothing to do with how long
  * the verse is.
  */
-fun fitsOnCard(taken: Int, text: String?): Boolean =
-    taken + (text?.length ?: 0) <= SHARE_CARD_CHAR_BUDGET
+fun fitsOnCard(taken: Int, text: String?, budget: Int = SHARE_CARD_CHAR_BUDGET): Boolean =
+    taken + (text?.length ?: 0) <= budget
 
 /**
  * Whether lines can be put on a card at all here.
@@ -150,6 +161,11 @@ internal class LyricsPicker(
     val share: () -> Unit,
     /** Header share button: enter picking with nothing preselected. */
     val beginPicking: () -> Unit,
+    /** Characters already picked, against [charLimit]. */
+    val usedChars: Int,
+    /** The reader's character limit for one share. */
+    val charLimit: Int,
+    val setCharLimit: (Int) -> Unit,
 )
 
 /**
@@ -175,6 +191,7 @@ internal fun rememberLyricsPicker(
     // Said once, when a line is refused, and gone by the time the finger moves
     // on — the way every other refusal in this player is worded.
     val cardFullMessage = stringResource(Res.string.lyrics_share_pick_limit)
+    val charLimit by PlayerPlatform.host.lyricsShareCharLimit.collectAsState()
 
     // Whether the reader is picking lines for a share card, and which ones.
     // Kept as two values rather than as `Set<Int>?`: the mode opens with nothing
@@ -209,7 +226,7 @@ internal fun rememberLyricsPicker(
                 overBudget = false
             }
 
-            fitsOnCard(usedChars(), text) -> {
+            fitsOnCard(usedChars(), text, charLimit) -> {
                 picks = picks + index
                 overBudget = false
             }
@@ -322,6 +339,9 @@ internal fun rememberLyricsPicker(
         cancel = cancel,
         share = share,
         beginPicking = beginPicking,
+        usedChars = usedChars(),
+        charLimit = charLimit,
+        setCharLimit = { PlayerPlatform.host.setLyricsShareCharLimit(it) },
     )
 }
 
@@ -334,11 +354,9 @@ internal fun rememberLyricsPicker(
  * ignoring taps. It sits centred, where neither the translate nor the romanize
  * corner was, which is why those two stand down for as long as this is up.
  *
- * Nothing else. No count of lines, no budget, no warning: the bar is an
- * instruction over somebody's words, and a line counter is a third thing to read
- * between the verse and the two buttons. What has been chosen is already said by
- * the rows themselves, which light up, and what is left of the budget is not the
- * reader's problem — a line that will not fit simply does not light up.
+ * The character count sits above the buttons: the limit is the reader's own
+ * now, so what is left of it is their business, and tapping the count is how
+ * they change it.
  */
 @Composable
 internal fun LyricsPickBar(
@@ -346,39 +364,95 @@ internal fun LyricsPickBar(
     shareEnabled: Boolean,
     onCancel: () -> Unit,
     onShare: () -> Unit,
+    /** Characters picked so far, against [charLimit]; tapping the count sets the limit. */
+    usedChars: Int = 0,
+    charLimit: Int = SHARE_CARD_CHAR_BUDGET,
+    onCharLimitChange: (Int) -> Unit = {},
     /** What the bar frosts over: the queue's source, which holds the backdrop and the lyrics. */
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHaptics()
-    Row(
+    var limitOpen by remember { mutableStateOf(false) }
+    Column(
         modifier = modifier
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .fillMaxWidth()
             .playerBarSurface(RoundedCornerShape(18.dp), hazeState)
             .padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PickAction(
-            label = stringResource(Res.string.cancel),
-            icon = Icons.Rounded.Close,
-            accent = false,
-            enabled = true,
-            modifier = Modifier.weight(1f),
-            onClick = {
-                haptics.play(Haptic.Tap)
-                onCancel()
-            },
+        // The count, and the way to change the limit it counts against.
+        Text(
+            text = stringResource(Res.string.lyrics_share_char_limit_value, usedChars, charLimit),
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White.copy(alpha = 0.75f),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    haptics.play(Haptic.Tap)
+                    limitOpen = true
+                }
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         )
-        PickAction(
-            label = stringResource(Res.string.share),
-            icon = Icons.Rounded.IosShare,
-            accent = true,
-            enabled = shareEnabled,
-            modifier = Modifier.weight(1f),
-            onClick = {
-                haptics.play(Haptic.Select)
-                onShare()
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PickAction(
+                label = stringResource(Res.string.cancel),
+                icon = Icons.Rounded.Close,
+                accent = false,
+                enabled = true,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.play(Haptic.Tap)
+                    onCancel()
+                },
+            )
+            PickAction(
+                label = stringResource(Res.string.share),
+                icon = Icons.Rounded.IosShare,
+                accent = true,
+                enabled = shareEnabled,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.play(Haptic.Select)
+                    onShare()
+                },
+            )
+        }
+    }
+    if (limitOpen) {
+        var draft by remember(charLimit) { mutableStateOf(charLimit.toFloat()) }
+        AlertDialog(
+            onDismissRequest = { limitOpen = false },
+            title = { Text(stringResource(Res.string.lyrics_share_char_limit)) },
+            text = {
+                Column {
+                    Text(
+                        text = stringResource(
+                            Res.string.lyrics_share_char_limit_value,
+                            usedChars,
+                            draft.toInt(),
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Slider(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        valueRange = SHARE_CHAR_LIMIT_MIN.toFloat()..SHARE_CHAR_LIMIT_MAX.toFloat(),
+                        steps = 6,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onCharLimitChange(draft.toInt())
+                    limitOpen = false
+                }) { Text(stringResource(Res.string.lyrics_share_limit_ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { limitOpen = false }) {
+                    Text(stringResource(Res.string.cancel))
+                }
             },
         )
     }

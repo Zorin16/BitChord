@@ -89,6 +89,37 @@ internal class ShareTimeline(
 internal class LineWindow(val line: Int, val fromUs: Long, val toUs: Long)
 
 /**
+ * How the share video is encoded: the reader's pick in the sheet.
+ *
+ * [width] is the output width in pixels (720 or 1080); the card is drawn at
+ * 1080 and scaled down, so type stays as laid out. The Recommended preset —
+ * 720 wide, 30 fps, 3 Mbps — is acceptable anywhere a story goes and keeps a
+ * long pick's file sensible; the old fixed encode was 1080/60/10 Mbps.
+ */
+internal data class ShareVideoQuality(val width: Int, val fps: Int, val bitrateMbps: Int) {
+    /** Rough file size for [durationMs], audio included. */
+    fun estimatedBytes(durationMs: Long): Long =
+        (bitrateMbps * 1_000_000L + AUDIO_BITRATE_ESTIMATE) * durationMs / 8_000L
+
+    companion object {
+        val RECOMMENDED = ShareVideoQuality(width = 720, fps = 30, bitrateMbps = 3)
+    }
+}
+
+private const val AUDIO_BITRATE_ESTIMATE = 192_000L
+
+/** True when the picked stretches run past [MAX_SHARE_MS] and the tail would be cut. */
+internal fun shareTimelineTruncated(lines: List<LyricsShareLine>): Boolean {
+    var total = 0L
+    for (line in lines) {
+        val start = line.startMs ?: continue
+        val end = line.endMs ?: continue
+        if (end > start) total += end - start
+    }
+    return total > MAX_SHARE_MS
+}
+
+/**
  * The timeline for [lines], or null when they carry no timing (unsynced
  * lyrics). Lines that run on from each other share one stretch, so a verse
  * plays as one take; a skip ("(...)" on the card) cuts straight to the next.
@@ -167,6 +198,7 @@ internal suspend fun exportLyricsVideo(
     portrait: Boolean,
     /** The user chose a silent video after the audio could not be read. */
     allowSilent: Boolean = false,
+    quality: ShareVideoQuality = ShareVideoQuality.RECOMMENDED,
     onProgress: ((Int) -> Unit)? = null,
 ): LyricsVideoExport {
     val folder = File(context.cacheDir, SHARE_FOLDER).apply { mkdirs() }
@@ -210,14 +242,14 @@ internal suspend fun exportLyricsVideo(
                     .setImageDurationMs(lengthMs)
                     .build(),
             )
-                .setFrameRate(FRAME_RATE)
+                .setFrameRate(quality.fps)
                 .setEffects(Effects(emptyList(), listOf(fit(width, height))))
                 .build()
-            return transform(context, EditedMediaItemSequence.Builder(still).build(), audio, overlay, out, onProgress)
+            return transform(context, EditedMediaItemSequence.Builder(still).build(), audio, overlay, out, quality, width, height, onProgress)
         }
         for (url in urls.orEmpty()) {
             val item = EditedMediaItem.Builder(MediaItem.fromUri(url))
-                .setFrameRate(FRAME_RATE)
+                .setFrameRate(quality.fps)
                 .setRemoveAudio(true)
                 .setEffects(clipEffects(width, height))
                 .build()
@@ -229,7 +261,7 @@ internal suspend fun exportLyricsVideo(
                 val repeats = ceil(lengthMs / length.toDouble()).toInt().coerceAtLeast(1)
                 EditedMediaItemSequence.Builder(List(repeats) { item }).build()
             }
-            if (transform(context, video, audio, overlay, out, onProgress)) return true
+            if (transform(context, video, audio, overlay, out, quality, width, height, onProgress)) return true
         }
         return false
     }
@@ -437,6 +469,9 @@ private suspend fun transform(
     audio: ShareAudio?,
     overlay: BitmapOverlay,
     out: File,
+    quality: ShareVideoQuality,
+    cardWidth: Int,
+    cardHeight: Int,
     onProgress: ((Int) -> Unit)? = null,
 ): Boolean {
     val sequences = mutableListOf(video)
@@ -463,8 +498,22 @@ private suspend fun transform(
     }
     // The card goes on over the whole composition, so its clock is the
     // video's own — the same however many times the cover has looped.
+    // The card is drawn at 1080 wide; a narrower pick scales the finished
+    // frame down after the overlay, so layout and type are untouched.
+    val outWidth = quality.width.coerceAtMost(cardWidth) and 1.inv()
+    val outHeight = (cardHeight.toLong() * outWidth / cardWidth).toInt() and 1.inv()
     val composition = Composition.Builder(sequences)
-        .setEffects(Effects(emptyList(), listOf(OverlayEffect(listOf(overlay)))))
+        .setEffects(
+            Effects(
+                emptyList(),
+                listOf(
+                    OverlayEffect(listOf(overlay)),
+                    Presentation.createForWidthAndHeight(
+                        outWidth, outHeight, Presentation.LAYOUT_SCALE_TO_FIT,
+                    ),
+                ),
+            ),
+        )
         .build()
 
     return withContext(Dispatchers.Main) {
@@ -506,7 +555,7 @@ private suspend fun transform(
                 .setEncoderFactory(
                     DefaultEncoderFactory.Builder(context)
                         .setRequestedVideoEncoderSettings(
-                            VideoEncoderSettings.Builder().setBitrate(VIDEO_BITRATE).build(),
+                            VideoEncoderSettings.Builder().setBitrate(quality.bitrateMbps * 1_000_000).build(),
                         )
                         .build(),
                 )
@@ -601,13 +650,16 @@ private const val VIDEO_MIME = "video/mp4"
 /** Long enough to read five lines in a story before it loops. */
 private const val MIN_LENGTH_MS = 10_000L
 
-/** The longest a share clip runs, as a guard against a runaway export. */
-private const val MAX_SHARE_MS = 180_000L
+/**
+ * The longest a share clip runs, as a guard against a runaway export. Six
+ * minutes holds even a 2000-character pick; past it the sheet says the tail
+ * is cut rather than dropping it quietly.
+ */
+internal const val MAX_SHARE_MS = 360_000L
 
 /** Shorter than this and a "line" is a stamp glitch, not something sung. */
 private const val MIN_LINE_MS = 300L
 
-private const val FRAME_RATE = 60
 private const val BACKDROP_FILE_NAME = "lyrics-backdrop.png"
 private const val TAG = "LyricsShareVideo"
 private const val PROBE_TIMEOUT_MS = 10_000L
@@ -621,5 +673,3 @@ private const val BLUR_SIGMA = 12f
  */
 private const val DIM = 0.6f
 
-/** Comfortably past what Instagram re-encodes a 1080p story to. */
-private const val VIDEO_BITRATE = 10_000_000

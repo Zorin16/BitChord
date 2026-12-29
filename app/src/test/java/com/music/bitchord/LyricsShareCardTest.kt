@@ -28,9 +28,12 @@ class LyricsShareCardTest {
         }
     }
 
-    @Test fun theSixthLineIsRefusedRatherThanShrinkingTheType() {
+    @Test fun aLinePastTheReadersOwnLimitIsRefused() {
+        // The limit is the reader's now (250-2000, default 500): the same
+        // pick fits under a raised limit and is refused under a lower one.
         val taken = shortLine.length * 5
-        assertFalse(fitsOnCard(taken, shortLine))
+        assertTrue(fitsOnCard(taken, shortLine, budget = 500))
+        assertFalse(fitsOnCard(taken, shortLine, budget = 250))
     }
 
     @Test fun aLineOverTheBudgetOnItsOwnIsRefused() {

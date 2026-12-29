@@ -1174,7 +1174,9 @@ private const val GAP_DOT_REST = 0.25f
  * The last rung doubles as the floor — see [fittestPlan] for why the frame is
  * what gives way under it rather than the type.
  */
-private val FIT_LADDER = floatArrayOf(96f, 88f, 80f, 72f, 64f, 56f, 50f, 44f, 38f, 32f)
+// Down to 20 so a reader-set limit of up to 2000 characters still fits the
+// frame instead of running past it.
+private val FIT_LADDER = floatArrayOf(96f, 88f, 80f, 72f, 64f, 56f, 50f, 44f, 38f, 32f, 28f, 24f, 20f)
 
 // ── The story ──────────────────────────────────────────────────────────────
 
@@ -1182,7 +1184,7 @@ private val FIT_LADDER = floatArrayOf(96f, 88f, 80f, 72f, 64f, 56f, 50f, 44f, 38
 private const val STORY_PANEL_W = 760f
 
 /** Tallest it grows, clear of a story app's header and reply bar. */
-private const val STORY_PANEL_MAX_H = 1280f
+private const val STORY_PANEL_MAX_H = 1600f
 private const val STORY_PAD = 52f
 private const val STORY_RADIUS = 44f
 private const val STORY_THUMB = 128f
@@ -1190,7 +1192,7 @@ private const val STORY_THUMB = 128f
 private const val STORY_BAND_PAD = 40f
 
 /** Smaller than the card's: the story is a quote in a frame, not a poster of it. */
-private val STORY_LADDER = floatArrayOf(60f, 56f, 52f, 48f, 44f, 40f, 36f, 32f)
+private val STORY_LADDER = floatArrayOf(60f, 56f, 52f, 48f, 44f, 40f, 36f, 32f, 28f, 24f, 20f)
 
 // ── The panel's type, as ratios ────────────────────────────────────────────
 // Every number here is one the lyrics panel uses, divided by the size it uses
