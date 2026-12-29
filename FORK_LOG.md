@@ -313,3 +313,26 @@ lineage credit for the Apple scoring approach. No Morphe name/logo used.
 - Version 1.13.10 (59), same stable signing key, label "BitChord ++".
   Yandex availability from Pakistan is untested (451 from the build
   machine's network); device test decides.
+
+## Batch 15 — Player Canvas no longer stalls or fails silently (v1.13.11)
+Loda played "Happier Than Ever" (Billie Eilish): Share Lyrics showed the
+Apple button colourful — the clip exists and the share lookup found it —
+but the player still showed the still sleeve a minute in. Apple motion
+artwork for the album was verified live (PK + US storefronts, square
+rendition, duration 298.9s vs the track's 4:58). The player path differed
+from the share sheet in three ways, all fixed:
+- Sequential preferred-first lookup had no per-source deadline: with
+  Spotify prioritised, its token harvest (20s allowance) plus several
+  searches sat in front of Apple indefinitely. Each source now gets 12s
+  in the player/album lookup before the next is asked; a late answer is
+  discarded. Share-sheet lookups were already independent.
+- A failed Spotify token mint was retried in full on every track. It is
+  now remembered for 5 minutes (cleared when the cookie changes).
+- The cellular gate ("Play animated cover over cellular", off by
+  default) blocked the player lookup silently while the ungated share
+  sheet found the clip. The player now explains the gate once per
+  session and names the switch.
+- Version 1.13.11 (60), same stable signing key, label "BitChord ++".
+  Which of the three bit Loda's phone is device-test territory: if the
+  toast appears, it was the cellular gate; if Canvas now lands within
+  ~12s, it was the Spotify-first stall.

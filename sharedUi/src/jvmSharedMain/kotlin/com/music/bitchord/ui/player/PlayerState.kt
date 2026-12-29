@@ -36,6 +36,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Whether the cellular-gate explanation has been shown this session. */
+private var cellularGateNoticeShown = false
+
 /**
  * The looping clip some releases publish alongside their cover, for [song], or
  * null — a miss is the normal answer.
@@ -62,6 +65,19 @@ fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
     LaunchedEffect(song.videoId, song.albumName, canvasAllowedNow, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
         if (!canvasAllowedNow) {
             canvas = null
+            // The cellular gate used to fail silently: the share sheet (which
+            // has no such gate) could show Apple's clip colourful while the
+            // player showed the still sleeve with no explanation. Say why,
+            // once per session, and name the switch that lifts it.
+            if (canvasEnabled && meteredConnection == true && !canvasOverCellular &&
+                !cellularGateNoticeShown
+            ) {
+                cellularGateNoticeShown = true
+                PlayerPlatform.host.showMessage(
+                    "Animated cover is off on cellular — turn on " +
+                        "\"Play animated cover over cellular\" in Settings to allow it.",
+                )
+            }
             return@LaunchedEffect
         }
         // Anything already settled for this track paints immediately: a

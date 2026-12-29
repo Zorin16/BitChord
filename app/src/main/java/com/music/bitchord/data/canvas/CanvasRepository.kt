@@ -13,7 +13,10 @@ import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -54,6 +57,17 @@ object CanvasRepository {
     private const val CACHE_SIZE = 64
     private const val DISK_CACHE_SIZE = 40
     private const val MISS_TTL_MS = 10L * 60 * 1000
+
+    /**
+     * How long one source may hold the player's lookup before the next is
+     * asked. Sources are sequential and preferred-first, but a preferred
+     * source that hangs — Spotify's token harvest alone allows itself 20s,
+     * then several searches — must not keep a clip another source already
+     * has off the player for the length of a track. The share sheet asks
+     * each source independently and showed Apple's clip while the player,
+     * waiting on Spotify first, still showed the still sleeve a minute in.
+     */
+    private const val SOURCE_TIMEOUT_MS = 12_000L
 
     /**
      * A settled answer for one track or release.
@@ -393,10 +407,18 @@ object CanvasRepository {
         accept: (CanvasArtwork) -> Boolean,
     ): CanvasArtwork? {
         for (source in sources) {
-            val found = runCatching { source() }
-                .onFailure { Log.d(TAG, "source failed: ${it.message}") }
-                .getOrNull()
-                ?: continue
+            // Bounded per source (see SOURCE_TIMEOUT_MS): the search runs on
+            // IO so the deadline can pass even while a blocking request is
+            // still unwinding underneath — its answer is simply discarded.
+            val found = coroutineScope {
+                val pending = async(Dispatchers.IO) {
+                    runCatching { source() }
+                        .onFailure { Log.d(TAG, "source failed: ${it.message}") }
+                        .getOrNull()
+                }
+                withTimeoutOrNull(SOURCE_TIMEOUT_MS) { pending.await() }
+                    .also { if (it == null) Log.d(TAG, "source timed out; asking the next") }
+            } ?: continue
             if (!accept(found)) {
                 Log.d(TAG, "rejected '${found.title}' by '${found.artist}'")
                 continue

@@ -61,6 +61,14 @@ object SpotifyToken {
     private const val TAG = "SpotifyToken"
     private const val BRIDGE_NAME = "BitChordSpotifyTokenBridge"
     private const val HARVEST_TIMEOUT_MS = 20_000L
+
+    /**
+     * How long a failed mint is remembered. Without this, a cookie or
+     * network state that cannot mint pays the full WebView harvest on every
+     * track — and with Spotify prioritised, that stall sits in front of
+     * every other Canvas source in the player.
+     */
+    private const val HARVEST_FAILURE_TTL_MS = 5L * 60 * 1000
     private const val DEFAULT_TOKEN_LIFETIME_MS = 3_600_000L
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -70,6 +78,7 @@ object SpotifyToken {
 
     @Volatile private var cachedAccessToken: String? = null
     @Volatile private var accessTokenExpiresAtMs = 0L
+    @Volatile private var harvestFailedUntilMs = 0L
     @Volatile private var cachedClientId: String? = null
 
     @Volatile private var cachedSession: SessionInfo? = null
@@ -96,6 +105,7 @@ object SpotifyToken {
         spDcRejected = false
         cachedAccessToken = null
         accessTokenExpiresAtMs = 0L
+        harvestFailedUntilMs = 0L
         cachedClientId = null
         cachedClientToken = null
         clientTokenExpiresAtMs = 0L
@@ -118,10 +128,12 @@ object SpotifyToken {
 
         val now = System.currentTimeMillis()
         cachedAccessToken?.let { if (now < accessTokenExpiresAtMs - 30_000) return it }
+        if (now < harvestFailedUntilMs) return null
 
         return harvestMutex.withLock {
             val stillNow = System.currentTimeMillis()
             cachedAccessToken?.let { if (stillNow < accessTokenExpiresAtMs - 30_000) return@withLock it }
+            if (stillNow < harvestFailedUntilMs) return@withLock null
 
             val context = appContext
             if (context == null) {
@@ -137,8 +149,10 @@ object SpotifyToken {
                 ?: withContext(Dispatchers.IO) { mintViaTotp(cookie) }
             if (harvested == null) {
                 Log.w(TAG, "token harvest failed or timed out")
+                harvestFailedUntilMs = System.currentTimeMillis() + HARVEST_FAILURE_TTL_MS
                 return@withLock null
             }
+            harvestFailedUntilMs = 0L
             spDcRejected = false
 
             cachedAccessToken = harvested.token
