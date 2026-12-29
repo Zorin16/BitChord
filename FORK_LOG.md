@@ -336,3 +336,27 @@ from the share sheet in three ways, all fixed:
   Which of the three bit Loda's phone is device-test territory: if the
   toast appears, it was the cellular gate; if Canvas now lands within
   ~12s, it was the Spotify-first stall.
+
+## Batch 16 — Player Canvas slow-answer discard removed (v1.13.12)
+Loda on Wi-Fi, v1.13.11, no cellular toast: "Happier Than Ever" still
+showed the still sleeve at 2:38 while the share sheet showed Apple
+colourful. The 12s per-source deadline from Batch 15 was itself the
+bug: Apple's first lookup of a session pays a token scrape plus several
+catalogue round trips and runs past 12s on the vivo, so the slow-but-
+right answer was discarded, the other sources missed, and the miss was
+remembered for 10 minutes — replaying stayed still while the sheet,
+with no deadline and a warm token, found the clip. The deadline also
+never moved on early, since it wrapped a blocking call in a
+coroutineScope that waits for its child regardless.
+- Sources are now staggered instead: preferred first, each next joins
+  after a 4s head start, first accepted hit wins whenever it lands,
+  60s overall ceiling. A hanging source delays only itself.
+- A clip the share sheet finds now seeds the player's memory/disk
+  cache; the two lookups were strangers before.
+- The player re-checks the cache every 5s for a minute while it has
+  no clip, so a sideways arrival (sheet lookup, late answer) paints
+  without reopening the player.
+- Apple clip verified live again: square HLS, AVC + HEVC variants,
+  360–1080, HLS extension present in the release. Clip playback itself
+  was not the failure; the clip never reached the player.
+- Version 1.13.12 (61), same stable signing key, label "BitChord ++".

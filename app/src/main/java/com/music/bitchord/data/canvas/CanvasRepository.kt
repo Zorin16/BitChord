@@ -14,11 +14,13 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Finds the looping video that belongs behind a track's or a release's cover
@@ -59,15 +61,29 @@ object CanvasRepository {
     private const val MISS_TTL_MS = 10L * 60 * 1000
 
     /**
-     * How long one source may hold the player's lookup before the next is
-     * asked. Sources are sequential and preferred-first, but a preferred
-     * source that hangs — Spotify's token harvest alone allows itself 20s,
-     * then several searches — must not keep a clip another source already
-     * has off the player for the length of a track. The share sheet asks
-     * each source independently and showed Apple's clip while the player,
-     * waiting on Spotify first, still showed the still sleeve a minute in.
+     * How long the preferred source gets alone before the next is asked too.
+     *
+     * This used to be a 12s deadline after which a source's answer was
+     * discarded — and that was the bug behind a player that never showed a
+     * clip the share sheet found: Apple's first lookup of a session pays a
+     * token scrape (a multi-megabyte JS bundle on a weak phone) plus up to
+     * four catalogue round trips, which on Loda's vivo runs past 12s. The
+     * slow-but-right answer was thrown away, the remaining sources missed,
+     * and the miss was then remembered for [MISS_TTL_MS], so replaying the
+     * track stayed still while the share sheet — no deadline, token by then
+     * warm — showed Apple colourful. The deadline also never actually moved
+     * on early: it wrapped a blocking call in a coroutineScope, which waits
+     * for its child however the await times out.
+     *
+     * So sources are staggered instead: preferred first, each next one joins
+     * after this head start, first accepted hit wins, and a late answer is
+     * still an answer. Preference is preserved for anything that replies
+     * promptly; a hanging source only delays itself.
      */
-    private const val SOURCE_TIMEOUT_MS = 12_000L
+    private const val SOURCE_STAGGER_MS = 4_000L
+
+    /** Overall ceiling for one lookup, so a hung source cannot hold the lock forever. */
+    private const val LOOKUP_TIMEOUT_MS = 60_000L
 
     /**
      * A settled answer for one track or release.
@@ -284,6 +300,20 @@ object CanvasRepository {
             if (art != null && !art.matches(title, artist, album, durationMs)) {
                 CanvasLookup.miss(CanvasMissReason.NOT_FOUND)
             } else {
+                // Seed the player's cache with what the sheet found. The two
+                // lookups used to be strangers: the sheet could show Apple
+                // colourful while the player, holding a remembered miss,
+                // stayed still on the same track. A clip proven here is a
+                // clip the player should paint on its next look.
+                if (art != null) {
+                    val key = cacheKey(
+                        base = "song|${song.videoId}",
+                        spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value,
+                        spotifyDisabled = AppSettings.disableSpotifyCanvas.value,
+                    )
+                    synchronized(cache) { cache[key] = Entry(art, album != null) }
+                    rememberDiskHit(key, art)
+                }
                 lookup
             }
         }
@@ -397,35 +427,49 @@ object CanvasRepository {
     /**
      * The first source that answers with something that survives [accept].
      *
-     * Sources are passed unevaluated so each is only reached — and only paid
-     * for — if the ones before it came up empty. One that throws is treated as
-     * one that found nothing: none of these hosts are ours, and a missing
-     * canvas is not worth surfacing as an error.
+     * Sources are staggered (see [SOURCE_STAGGER_MS]): the preferred one
+     * starts alone, each next joins after a head start, and the first
+     * accepted hit wins whenever it lands — a slow right answer is never
+     * discarded for being slow. One that throws is treated as one that
+     * found nothing: none of these hosts are ours, and a missing canvas is
+     * not worth surfacing as an error. Losers are cancelled; a blocking
+     * request already on the wire may finish underneath, but its answer is
+     * ignored.
      */
     private suspend fun firstHit(
         vararg sources: suspend () -> CanvasArtwork?,
         accept: (CanvasArtwork) -> Boolean,
-    ): CanvasArtwork? {
-        for (source in sources) {
-            // Bounded per source (see SOURCE_TIMEOUT_MS): the search runs on
-            // IO so the deadline can pass even while a blocking request is
-            // still unwinding underneath — its answer is simply discarded.
-            val found = coroutineScope {
-                val pending = async(Dispatchers.IO) {
-                    runCatching { source() }
-                        .onFailure { Log.d(TAG, "source failed: ${it.message}") }
-                        .getOrNull()
-                }
-                withTimeoutOrNull(SOURCE_TIMEOUT_MS) { pending.await() }
-                    .also { if (it == null) Log.d(TAG, "source timed out; asking the next") }
-            } ?: continue
-            if (!accept(found)) {
-                Log.d(TAG, "rejected '${found.title}' by '${found.artist}'")
-                continue
+    ): CanvasArtwork? = coroutineScope {
+        val answers = Channel<CanvasArtwork?>(Channel.UNLIMITED)
+        val jobs = sources.mapIndexed { index, source ->
+            async(Dispatchers.IO) {
+                if (index > 0) delay(index * SOURCE_STAGGER_MS)
+                val found = runCatching { source() }
+                    .onFailure { Log.d(TAG, "source failed: ${it.message}") }
+                    .getOrNull()
+                answers.trySend(found)
             }
-            return found
         }
-        return null
+        var settled = 0
+        val winner = withTimeoutOrNull(LOOKUP_TIMEOUT_MS) {
+            var hit: CanvasArtwork? = null
+            while (hit == null && settled < sources.size) {
+                val found = answers.receive()
+                settled++
+                if (found == null) continue
+                if (!accept(found)) {
+                    Log.d(TAG, "rejected '${found.title}' by '${found.artist}'")
+                    continue
+                }
+                hit = found
+            }
+            hit
+        }
+        if (winner == null && settled < sources.size) {
+            Log.d(TAG, "canvas lookup timed out with ${sources.size - settled} source(s) still out")
+        }
+        jobs.forEach { it.cancel() }
+        winner
     }
 
     /**

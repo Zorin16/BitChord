@@ -105,6 +105,20 @@ fun rememberCanvasArtwork(song: Song): CanvasArtwork? {
         // than pulling a playing clip out from under itself.
         canvas = PlayerPlatform.host.canvasFor(song) ?: canvas
     }
+    // A clip can also arrive sideways: the share sheet's independent lookup
+    // seeds the repository cache, and a slow first lookup may land after
+    // this effect settled on a miss. Neither re-runs the effect above, so
+    // without this the player stayed still on a track whose clip was
+    // already known. Polling the cache is a map read; a minute of it is
+    // cheaper than one catalogue request.
+    LaunchedEffect(song.videoId, canvasAllowedNow) {
+        if (!canvasAllowedNow) return@LaunchedEffect
+        repeat(12) {
+            if (canvas != null) return@LaunchedEffect
+            delay(5_000L)
+            PlayerPlatform.host.cachedCanvas(song)?.let { canvas = it }
+        }
+    }
 
     return canvas?.takeIf { canvasAllowedNow && (!disableSpotifyCanvas || it.source != CanvasSource.SPOTIFY) }
 }
