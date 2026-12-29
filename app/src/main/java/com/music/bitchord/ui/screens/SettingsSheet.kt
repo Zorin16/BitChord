@@ -2390,9 +2390,14 @@ fun SettingsScreen(
             onClick = {
                 Toast.makeText(context, R.string.checking_for_updates, Toast.LENGTH_SHORT).show()
                 backupScope.launch {
-                    AppUpdateChecker.check()
+                    val result = AppUpdateChecker.check()
                     if (AppUpdateChecker.available.value == null) {
-                        Toast.makeText(context, R.string.no_update_found, Toast.LENGTH_SHORT).show()
+                        val message = if (result is AppUpdateChecker.CheckResult.Failed) {
+                            R.string.update_check_failed
+                        } else {
+                            R.string.no_update_found
+                        }
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
                 }
             },

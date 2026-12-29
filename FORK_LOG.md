@@ -254,3 +254,23 @@ share idea was dropped first, over file size):
   default until changed.
 - No new dependency; APK +24 KB over v1.13.7.
 - Version 1.13.8 (57), same stable signing key, label "BitChord ++".
+
+## Batch 13 — OTA check failure no longer reads as "up to date" (v1.13.9)
+Loda on v1.13.7 checked for updates ~5h after the v1.13.8 release went
+live and was told he was on the latest version. The release, tag, asset
+and version comparison were all correct (verified against the live API);
+the flaw was in failure handling: every check failure — no network, or
+GitHub's unauthenticated API refusing (60 requests/hour per address,
+easily exhausted behind carrier NAT) — was swallowed and shown as
+"No update found". Fixes:
+- `AppUpdateChecker.check()` now returns UpToDate/Failed; the manual
+  check shows "Couldn't check for updates…" on failure instead of
+  claiming the latest version.
+- When api.github.com won't answer, the checker falls back to the
+  releases-page redirect (`github.com/Zorin16/BitChord/releases/latest`
+  -> tag) and builds the APK address from this fork's asset naming, so
+  OTA still works while the API is refusing. No notes/digest that way;
+  package is still verified before installing.
+- Version 1.13.9 (58), same stable signing key, label "BitChord ++".
+  Note: a phone whose check is failing cannot receive this fix by OTA;
+  one manual install from the release page is needed, then OTA works.

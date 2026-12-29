@@ -119,14 +119,22 @@ object AppUpdateChecker {
         val asset: UpdateAsset?,
     )
 
-    suspend fun check() = withContext(Dispatchers.IO) {
+    /** How a check ended, so "couldn't ask" never reads as "up to date". */
+    sealed interface CheckResult {
+        data object UpToDate : CheckResult
+        data class Failed(val reason: String) : CheckResult
+    }
+
+    suspend fun check(): CheckResult = withContext(Dispatchers.IO) {
         runCatching {
             val prefix = BuildConfig.UPDATE_APK_PREFIX
             val abis = Build.SUPPORTED_ABIS.toList()
             val isTv = prefix == TV_APK_PREFIX
-            val candidate = candidateFrom(RELEASE_REPO, isTv, abis, prefix) ?: return@runCatching
+            val candidate = candidateFrom(RELEASE_REPO, isTv, abis, prefix)
+                ?: return@runCatching CheckResult.Failed("Couldn't reach GitHub to check for updates")
             val release = candidate.release
-            val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
+            val url = release["html_url"]?.jsonPrimitive?.contentOrNull
+                ?: "https://github.com/$RELEASE_REPO/releases/tag/v${candidate.version}"
             val asset = candidate.asset
             if (isNewer(candidate.version, BuildConfig.VERSION_NAME)) {
                 _available.value = UpdateInfo(
@@ -138,8 +146,45 @@ object AppUpdateChecker {
                     notes = release["body"]?.jsonPrimitive?.contentOrNull,
                 )
             }
-        }
+            CheckResult.UpToDate
+        }.getOrElse { CheckResult.Failed(it.message ?: "Couldn't check for updates") }
     }
+
+    /**
+     * The releases page redirect, for when the API won't answer. Unauthenticated
+     * api.github.com allows 60 requests an hour per address, and a phone on
+     * carrier data shares its address with a crowd, so the API can be refusing
+     * (403) while the plain web page works fine. `releases/latest` redirects to
+     * the newest tag; the asset name follows this fork's naming, so the APK
+     * address can be built from the tag alone. No notes or digest this way —
+     * the download still verifies size when it can and the package before
+     * installing.
+     */
+    private fun candidateFromWeb(repo: String, abis: List<String>, prefix: String): Candidate? =
+        runCatching {
+            val client = Http.client.newBuilder().followRedirects(false).build()
+            val request = Request.Builder()
+                .url("https://github.com/$repo/releases/latest")
+                .build()
+            val location = client.newCall(request).execute().use { response ->
+                if (response.code !in 300..399) null else response.header("Location")
+            } ?: return@runCatching null
+            val tag = location.substringAfterLast("/tag/", "").substringBefore('?')
+                .takeIf { it.isNotBlank() } ?: return@runCatching null
+            val version = tag.removePrefix("v")
+            val abi = abis.firstOrNull() ?: return@runCatching null
+            val assetName = "$prefix$tag" + "_$abi.apk"
+            Candidate(
+                release = JsonObject(emptyMap()),
+                version = version,
+                asset = UpdateAsset(
+                    name = assetName,
+                    url = "https://github.com/$repo/releases/download/$tag/$assetName",
+                    sha256 = null,
+                    size = null,
+                ),
+            )
+        }.getOrNull()
 
     /**
      * What the repo offers this app: its latest release, or for the TV app its
@@ -153,7 +198,7 @@ object AppUpdateChecker {
                 .build()
             val body = Http.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
-            } ?: return@runCatching null
+            } ?: return@runCatching if (isTv) null else candidateFromWeb(repo, abis, prefix)
             val parsed = json.parseToJsonElement(body)
             if (isTv) {
                 findTvUpdate(parsed as? JsonArray ?: return@runCatching null, abis, prefix)
@@ -162,7 +207,7 @@ object AppUpdateChecker {
                 val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
                 Candidate(release, tag.removePrefix("v"), selectUpdateApk(release, abis, prefix))
             }
-        }.getOrNull()
+        }.getOrElse { if (isTv) null else candidateFromWeb(repo, abis, prefix) }
 
     /**
      * A release only carries the TV app when the TV app changed, so the latest
