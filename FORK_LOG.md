@@ -360,3 +360,30 @@ coroutineScope that waits for its child regardless.
   360–1080, HLS extension present in the release. Clip playback itself
   was not the failure; the clip never reached the player.
 - Version 1.13.12 (61), same stable signing key, label "BitChord ++".
+
+## Batch 17 — Opus embedded lyrics now read back offline (v1.13.13)
+Loda embedded lyrics into an Opus file, got success, and offline playback
+showed no lyrics. The writer was fine — LYRICS in the OpusTags comment,
+pages and CRCs correct, and its read-back verify passed. The playback
+reader was the disagreement: `EmbeddedLyrics.ogg` scanned the raw file
+for the OpusTags marker and parsed the comment contiguously, but a page
+holds at most ~65 KB, so any comment packet split across pages — every
+file whose cover art sits in a METADATA_BLOCK_PICTURE entry ahead of the
+lyrics — walked off the entry lengths at the first page boundary and
+read as no lyrics. Reproduced offline: 200 KB picture entry before
+LYRICS reads null, small cover reads fine. The Lyrics pill uses the same
+reader, so it disagreed the same way.
+- The reader now reassembles the header packets across pages (marker
+  scan kept as fallback), and accepts UNSYNCEDLYRICS/SYNCEDLYRICS aliases
+  when LYRICS is absent. Files embedded by older versions need no
+  re-embed: the LYRICS entry was always written correctly, only unread.
+- Same bug class fixed alongside: a lyrics embed now removes the
+  BITCHORD_LYRICS word-timed field (FLAC/Ogg comment and MP4 freeform),
+  which the reader prefers — leaving it kept showing the old lyrics after
+  a successful embed.
+- Embed verification for FLAC/Ogg now also requires the playback reader
+  to see the lyrics, so writer/reader disagreement fails the embed
+  instead of reporting success.
+- Fixture tests: Opus comment packet spanning pages with a large cover
+  entry, and the alias field.
+- Version 1.13.13 (62), same stable signing key, label "BitChord ++".

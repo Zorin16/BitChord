@@ -205,7 +205,14 @@ object FlacOggTagWriter {
             if (edit.track > 0) additions.add(commentEntry("TRACKNUMBER", edit.track.toString()))
         }
         field(edit.genre, listOf("GENRE"), "GENRE")
-        field(edit.lyrics, listOf("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS"), "LYRICS")
+        // BITCHORD_LYRICS goes too: the playback reader prefers that
+        // word-timed field, so leaving it would keep showing the old lyrics
+        // after a fresh embed reported success.
+        field(
+            edit.lyrics,
+            listOf("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS", "BITCHORD_LYRICS"),
+            "LYRICS",
+        )
         val cover = edit.coverBytes
         if (cover != null) {
             removeKeys.add("METADATA_BLOCK_PICTURE")

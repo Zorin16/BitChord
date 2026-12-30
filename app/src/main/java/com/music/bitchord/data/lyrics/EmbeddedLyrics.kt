@@ -294,19 +294,24 @@ object EmbeddedLyrics {
         pos += vendor
         val count = u32() ?: return null
         var plain: String? = null
+        var alias: String? = null
         repeat(count.coerceAtMost(4_096)) {
-            val length = u32() ?: return plain
-            if (length < 0 || pos + length > end) return plain
+            val length = u32() ?: return plain ?: alias
+            if (length < 0 || pos + length > end) return plain ?: alias
             val entry = String(bytes, pos, length, Charsets.UTF_8)
             pos += length
             val name = entry.substringBefore('=').uppercase()
             val value = entry.substringAfter('=', "")
             // This app's own field wins outright; the standard one is held in
-            // case it turns out to be the only one there.
+            // case it turns out to be the only one there. Other taggers write
+            // the alias names, so they stand in when LYRICS itself is absent.
             if (name == WORD_LYRICS_FIELD && value.isNotBlank()) return value
             if (name == "LYRICS" && plain == null && value.isNotBlank()) plain = value
+            if ((name == "UNSYNCEDLYRICS" || name == "SYNCEDLYRICS") &&
+                alias == null && value.isNotBlank()
+            ) alias = value
         }
-        return plain
+        return plain ?: alias
     }
 
     // ---- Matroska / WebM ----------------------------------------------------
@@ -498,19 +503,69 @@ object EmbeddedLyrics {
     }
 
     /**
-     * Vorbis/Opus comment packet inside Ogg pages. The packet may be split
-     * across pages; the head read is 8 MB and comment packets sit at the
-     * front, so scanning for the packet marker and parsing the comment
-     * structure from there is enough — page framing bytes inside a split
-     * packet would corrupt a huge lyric, which then reads as no lyrics.
+     * Vorbis/Opus comment packet inside Ogg pages.
+     *
+     * The packet must be reassembled from its pages, not scanned for in the
+     * raw bytes: a page holds at most 255 segments of 255 bytes, so any
+     * comment packet past ~65 KB — which is every file whose cover art sits
+     * in a `METADATA_BLOCK_PICTURE` entry ahead of the lyrics — is split
+     * across pages with framing bytes in between. Parsing the raw file from
+     * the marker walks off the entry lengths at the first page boundary and
+     * reads as no lyrics, while the embed writer (which reassembles pages
+     * properly) reported success. That mismatch is exactly the reported
+     * "embedded into Opus, no lyrics offline".
+     *
+     * Only the header packets are wanted (id, comment, Vorbis setup), so
+     * reassembly stops after the third packet or when the pages run out.
+     * The marker scan stays as a fallback for a file whose page framing is
+     * too damaged to walk but whose comment packet fits in one page.
      */
     private fun ogg(bytes: ByteArray): String? {
+        for (packet in oggHeaderPackets(bytes)) {
+            for (marker in listOf(VORBIS_COMMENT_MARKER, OPUS_TAGS_MARKER)) {
+                if (packet.startsWith(marker)) {
+                    vorbisComment(packet, marker.size, packet.size)?.let { return it }
+                }
+            }
+        }
         for (marker in listOf(VORBIS_COMMENT_MARKER, OPUS_TAGS_MARKER)) {
             val at = bytes.indexOf(marker, 0, minOf(bytes.size, 1 shl 20)) ?: continue
             val start = at + marker.size
             vorbisComment(bytes, start, bytes.size)?.let { return it }
         }
         return null
+    }
+
+    /** The first packets of the Ogg stream, reassembled across page boundaries. */
+    private fun oggHeaderPackets(bytes: ByteArray): List<ByteArray> {
+        val packets = ArrayList<ByteArray>()
+        val current = ByteArrayOutputStream()
+        var pos = 0
+        while (packets.size < 3 && pos + 27 <= bytes.size) {
+            if (!bytes.copyOfRange(pos, pos + 4).contentEquals(OGG_MAGIC)) break
+            val segmentCount = bytes[pos + 26].toInt() and 0xFF
+            val tableAt = pos + 27
+            if (tableAt + segmentCount > bytes.size) break
+            var dataAt = tableAt + segmentCount
+            var pageOk = true
+            for (i in 0 until segmentCount) {
+                val size = bytes[tableAt + i].toInt() and 0xFF
+                if (dataAt + size > bytes.size) {
+                    pageOk = false
+                    break
+                }
+                current.write(bytes, dataAt, size)
+                dataAt += size
+                if (size < 255) {
+                    packets.add(current.toByteArray())
+                    current.reset()
+                    if (packets.size == 3) break
+                }
+            }
+            if (!pageOk) break
+            pos = dataAt
+        }
+        return packets
     }
 
     /** WAV: lyrics live in an `id3 ` chunk holding a plain ID3v2 tag. */

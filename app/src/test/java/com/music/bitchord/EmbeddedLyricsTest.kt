@@ -332,6 +332,78 @@ class EmbeddedLyricsTest {
             byteArrayOf(0xFF.toByte())
     }
 
+    /**
+     * The reported Opus bug: cover art in a METADATA_BLOCK_PICTURE entry
+     * ahead of LYRICS pushes the comment packet past one Ogg page (~65 KB),
+     * and a reader that scans the raw bytes instead of reassembling pages
+     * walks off the entry lengths and finds no lyrics — while the embed
+     * writer, which reassembles, reported success.
+     */
+    @Test
+    fun `opus lyrics after a large cover entry read back across pages`() {
+        val picture = "A".repeat(200_000)
+        val file = oggOpus(
+            listOf("TITLE=Test", "METADATA_BLOCK_PICTURE=$picture", "LYRICS=$lrc"),
+        )
+        assertEquals(lrc, EmbeddedLyrics.fromBytes(file))
+    }
+
+    @Test
+    fun `opus lyrics under an alias field read back`() {
+        val file = oggOpus(listOf("TITLE=Test", "UNSYNCEDLYRICS=$lrc"))
+        assertEquals(lrc, EmbeddedLyrics.fromBytes(file))
+    }
+
+    /** OpusHead page, then the OpusTags packet laced into pages as a writer does. */
+    private fun oggOpus(entries: List<String>): ByteArray {
+        fun le32(v: Int) = byteArrayOf(
+            v.toByte(), (v ushr 8).toByte(), (v ushr 16).toByte(), (v ushr 24).toByte(),
+        )
+        val vendor = "test".toByteArray()
+        var comment = "OpusTags".toByteArray() + le32(vendor.size) + vendor + le32(entries.size)
+        for (entry in entries) {
+            val bytes = entry.toByteArray(Charsets.UTF_8)
+            comment += le32(bytes.size) + bytes
+        }
+        val head = "OpusHead".toByteArray() + byteArrayOf(1, 2, 0, 0) +
+            le32(48_000) + byteArrayOf(0, 0, 0)
+        fun pages(packet: ByteArray, firstSequence: Int, bos: Boolean): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            var offset = 0
+            var sequence = firstSequence
+            var continued = false
+            while (true) {
+                val segments = ArrayList<Int>()
+                while (segments.size < 255) {
+                    val size = minOf(255, packet.size - offset)
+                    segments.add(size)
+                    offset += size
+                    if (size < 255) break
+                }
+                val done = segments.last() < 255
+                val flags = (if (continued) 1 else 0) or (if (bos && sequence == firstSequence) 2 else 0)
+                out.write("OggS".toByteArray())
+                out.write(0)
+                out.write(flags)
+                out.write(ByteArray(8)) // granule
+                out.write(le32(1234)) // serial
+                out.write(le32(sequence++))
+                out.write(le32(0)) // CRC, unread by the reader
+                out.write(segments.size)
+                for (size in segments) out.write(size)
+                var at = offset - segments.sum()
+                for (size in segments) {
+                    out.write(packet, at, size)
+                    at += size
+                }
+                if (done) break
+                continued = true
+            }
+            return out.toByteArray()
+        }
+        return pages(head, 0, bos = true) + pages(comment, 1, bos = false)
+    }
+
     /** An EBML header and a Segment whose declared size covers the rest of the file. */
     private fun minimalWebm(): ByteArray {
         val header = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()) +

@@ -500,7 +500,21 @@ object Mp4WavTagWriter {
             // Setting (or clearing) genre text also drops the numeric gnre.
             apply(TYPE_GEN, if (it.isEmpty()) null else textItem(TYPE_GEN, it), ascii("gnre"))
         }
-        edit.lyrics?.let { apply(TYPE_LYR, if (it.isEmpty()) null else textItem(TYPE_LYR, it)) }
+        edit.lyrics?.let {
+            // Drop this app's word-timed freeform item as well: the playback
+            // reader prefers it over ©lyr, so leaving it would keep showing
+            // the old lyrics after a fresh embed reported success. Other
+            // freeform items are untouched.
+            val wordField = "BITCHORD_LYRICS".toByteArray(Charsets.UTF_8)
+            work.removeAll { (raw, type) ->
+                type.contentEquals(ascii("----")) &&
+                    raw.indices.any { at ->
+                        at + wordField.size <= raw.size &&
+                            wordField.indices.all { raw[at + it] == wordField[it] }
+                    }
+            }
+            apply(TYPE_LYR, if (it.isEmpty()) null else textItem(TYPE_LYR, it))
+        }
         edit.coverBytes?.let { cover ->
             if (cover.isEmpty()) {
                 apply(ascii("covr"), null)

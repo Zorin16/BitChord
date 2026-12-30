@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.music.bitchord.data.lyrics.EmbeddedLyrics
 import com.mpatric.mp3agic.ID3v2
 import com.mpatric.mp3agic.ID3v24Tag
 import com.mpatric.mp3agic.Mp3File
@@ -359,7 +360,9 @@ object TagEmbedder {
                 if (editedCopy.exists()) editedCopy.delete()
                 writeEditedCopy(format, originalCopy, editedCopy, edit)
                 val reparsed = readParsedTags(editedCopy)
-                if (reparsed == null || !verifyEdit(reparsed, edit)) {
+                if (reparsed == null || !verifyEdit(reparsed, edit) ||
+                    !playbackReaderSeesLyrics(format, editedCopy, edit)
+                ) {
                     discardBackupIfCreatedNow(context, songId, backupCreatedNow)
                     return TagWriteResult.Failure(
                         "The edited file failed verification — the original was not changed",
@@ -497,6 +500,35 @@ object TagEmbedder {
             }
         }
         return true
+    }
+
+    /**
+     * The playback reader must see the embedded lyrics too, not only the
+     * writer's own reader: the two disagreed on Ogg/Opus files whose comment
+     * packet spans pages (cover art ahead of the lyrics), so embed reported
+     * success while offline playback showed nothing. Scoped to FLAC and
+     * Ogg/Opus, whose headers sit at the front where the playback reader
+     * looks; an MP4 may keep `moov` past its read cap through no fault of
+     * the embed.
+     */
+    private fun playbackReaderSeesLyrics(
+        format: AudioFormat,
+        editedCopy: File,
+        edit: TagEdit,
+    ): Boolean {
+        val lyrics = edit.lyrics?.takeIf { it.isNotBlank() } ?: return true
+        if (format != AudioFormat.FLAC && format != AudioFormat.OGG) return true
+        val head = editedCopy.inputStream().use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (out.size() < 8 * 1024 * 1024) {
+                val read = input.read(buffer, 0, minOf(buffer.size, 8 * 1024 * 1024 - out.size()))
+                if (read <= 0) break
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
+        }
+        return EmbeddedLyrics.fromBytes(head)?.trim() == lyrics.trim()
     }
 
     // ------------------------------------------------------------- formats
