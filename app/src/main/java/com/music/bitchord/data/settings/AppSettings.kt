@@ -565,6 +565,53 @@ object AppSettings {
     /** Keep the screen on for as long as the lock screen player shows. */
     val lockScreenKeepAwake = MutableStateFlow(false)
 
+    // ---- AOD mode (ported from ArchiveTune; see ui/aod) ----
+    // Master switch, off until the player menu's "AOD mode" row (or, later,
+    // Settings) turns it on. Every default below is ArchiveTune's own.
+    val aodModeEnabled = MutableStateFlow(false)
+    val aodShowThumbnail = MutableStateFlow(true)
+    val aodShowArtist = MutableStateFlow(true)
+    val aodShowAlbum = MutableStateFlow(false)
+    val aodShowProgress = MutableStateFlow(true)
+    val aodShowTimeLabels = MutableStateFlow(true)
+    val aodShowControls = MutableStateFlow(true)
+    val aodShowExitButton = MutableStateFlow(true)
+    val aodArtworkGlow = MutableStateFlow(true)
+    val aodTouchLockEnabled = MutableStateFlow(false)
+    val aodShowClock = MutableStateFlow(true)
+    val aodShowBattery = MutableStateFlow(true)
+    val aodPixelShiftEnabled = MutableStateFlow(true)
+    val aodShowLyricTicker = MutableStateFlow(true)
+    val aodAutoDimming = MutableStateFlow(true)
+    val aodGesturesEnabled = MutableStateFlow(true)
+    val aodShakeToUnlock = MutableStateFlow(false)
+    val aodAutoLockEnabled = MutableStateFlow(false)
+    val aodMarqueeTitles = MutableStateFlow(false)
+    val aodMinimalLockedState = MutableStateFlow(false)
+    val aodProximityBlackout = MutableStateFlow(false)
+    val aodTrueAmbientMode = MutableStateFlow(true)
+    val aodAutoStartScreenOff = MutableStateFlow(true)
+    val aodThumbnailSize = MutableStateFlow(260f)
+    /** ArchiveTune read its general thumbnail corner radius here; BitChord has no such setting, so the AOD carries its own. */
+    val aodThumbnailCornerRadius = MutableStateFlow(16f)
+    val aodControlSize = MutableStateFlow(64f)
+    val aodHorizontalPadding = MutableStateFlow(40f)
+    val aodVerticalSpacing = MutableStateFlow(20f)
+    val aodAmbientIntensity = MutableStateFlow(0.18f)
+    val aodBrightness = MutableStateFlow(0.15f)
+    val aodThumbnailShapeRotation = MutableStateFlow(0)
+    val aodTitleMaxLines = MutableStateFlow(1)
+    val aodAutoDimTimeout = MutableStateFlow(5)
+    val aodAutoLockTimeout = MutableStateFlow(10)
+    val aodThumbnailShape = MutableStateFlow(AodThumbnailShape.ROUNDED)
+    val aodBackgroundStyle = MutableStateFlow(AodBackgroundStyle.PURE_BLACK)
+    val aodAccentStyle = MutableStateFlow(AodAccentStyle.MONOCHROME)
+    val aodContentPosition = MutableStateFlow(AodContentPosition.CENTER)
+    val aodTextAlignment = MutableStateFlow(AodTextAlignment.CENTER)
+    val aodControlStyle = MutableStateFlow(AodControlStyle.FILLED)
+    val aodUnlockMethod = MutableStateFlow(AodUnlockMethod.SLIDE)
+    val aodClockStyle = MutableStateFlow(AodClockStyle.BOLD_DIGITAL)
+
     /** Freezes the main player's mesh gradient instead of letting it drift/crossfade. */
     val reduceAnimation = MutableStateFlow(false)
 
@@ -1335,6 +1382,64 @@ object AppSettings {
         lockScreenTallArtwork.value = prefs.getBoolean(KEY_LOCK_SCREEN_TALL_ARTWORK, true)
         lockScreenQuickActions.value = prefs.getBoolean(KEY_LOCK_SCREEN_QUICK_ACTIONS, true)
         lockScreenKeepAwake.value = prefs.getBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, false)
+        aodModeEnabled.value = prefs.getBoolean(KEY_AOD_MODE_ENABLED, false)
+        aodShowThumbnail.value = prefs.getBoolean(KEY_AOD_SHOW_THUMBNAIL, true)
+        aodShowArtist.value = prefs.getBoolean(KEY_AOD_SHOW_ARTIST, true)
+        aodShowAlbum.value = prefs.getBoolean(KEY_AOD_SHOW_ALBUM, false)
+        aodShowProgress.value = prefs.getBoolean(KEY_AOD_SHOW_PROGRESS, true)
+        aodShowTimeLabels.value = prefs.getBoolean(KEY_AOD_SHOW_TIME_LABELS, true)
+        aodShowControls.value = prefs.getBoolean(KEY_AOD_SHOW_CONTROLS, true)
+        aodShowExitButton.value = prefs.getBoolean(KEY_AOD_SHOW_EXIT_BUTTON, true)
+        aodArtworkGlow.value = prefs.getBoolean(KEY_AOD_ARTWORK_GLOW, true)
+        aodTouchLockEnabled.value = prefs.getBoolean(KEY_AOD_TOUCH_LOCK_ENABLED, false)
+        aodShowClock.value = prefs.getBoolean(KEY_AOD_SHOW_CLOCK, true)
+        aodShowBattery.value = prefs.getBoolean(KEY_AOD_SHOW_BATTERY, true)
+        aodPixelShiftEnabled.value = prefs.getBoolean(KEY_AOD_PIXEL_SHIFT_ENABLED, true)
+        aodShowLyricTicker.value = prefs.getBoolean(KEY_AOD_SHOW_LYRIC_TICKER, true)
+        aodAutoDimming.value = prefs.getBoolean(KEY_AOD_AUTO_DIMMING, true)
+        aodGesturesEnabled.value = prefs.getBoolean(KEY_AOD_GESTURES_ENABLED, true)
+        aodShakeToUnlock.value = prefs.getBoolean(KEY_AOD_SHAKE_TO_UNLOCK, false)
+        aodAutoLockEnabled.value = prefs.getBoolean(KEY_AOD_AUTO_LOCK_ENABLED, false)
+        aodMarqueeTitles.value = prefs.getBoolean(KEY_AOD_MARQUEE_TITLES, false)
+        aodMinimalLockedState.value = prefs.getBoolean(KEY_AOD_MINIMAL_LOCKED_STATE, false)
+        aodProximityBlackout.value = prefs.getBoolean(KEY_AOD_PROXIMITY_BLACKOUT, false)
+        aodTrueAmbientMode.value = prefs.getBoolean(KEY_AOD_TRUE_AMBIENT_MODE, true)
+        aodAutoStartScreenOff.value = prefs.getBoolean(KEY_AOD_AUTO_START_SCREEN_OFF, true)
+        aodThumbnailSize.value = prefs.getFloat(KEY_AOD_THUMBNAIL_SIZE, 260f)
+        aodThumbnailCornerRadius.value = prefs.getFloat(KEY_AOD_THUMBNAIL_CORNER_RADIUS, 16f)
+        aodControlSize.value = prefs.getFloat(KEY_AOD_CONTROL_SIZE, 64f)
+        aodHorizontalPadding.value = prefs.getFloat(KEY_AOD_HORIZONTAL_PADDING, 40f)
+        aodVerticalSpacing.value = prefs.getFloat(KEY_AOD_VERTICAL_SPACING, 20f)
+        aodAmbientIntensity.value = prefs.getFloat(KEY_AOD_AMBIENT_INTENSITY, 0.18f)
+        aodBrightness.value = prefs.getFloat(KEY_AOD_BRIGHTNESS, 0.15f)
+        aodThumbnailShapeRotation.value = prefs.getInt(KEY_AOD_THUMBNAIL_SHAPE_ROTATION, 0)
+        aodTitleMaxLines.value = prefs.getInt(KEY_AOD_TITLE_MAX_LINES, 1)
+        aodAutoDimTimeout.value = prefs.getInt(KEY_AOD_AUTO_DIM_TIMEOUT, 5)
+        aodAutoLockTimeout.value = prefs.getInt(KEY_AOD_AUTO_LOCK_TIMEOUT, 10)
+        aodThumbnailShape.value = runCatching {
+            AodThumbnailShape.valueOf(prefs.getString(KEY_AOD_THUMBNAIL_SHAPE, null) ?: AodThumbnailShape.ROUNDED.name)
+        }.getOrDefault(AodThumbnailShape.ROUNDED)
+        aodBackgroundStyle.value = runCatching {
+            AodBackgroundStyle.valueOf(prefs.getString(KEY_AOD_BACKGROUND_STYLE, null) ?: AodBackgroundStyle.PURE_BLACK.name)
+        }.getOrDefault(AodBackgroundStyle.PURE_BLACK)
+        aodAccentStyle.value = runCatching {
+            AodAccentStyle.valueOf(prefs.getString(KEY_AOD_ACCENT_STYLE, null) ?: AodAccentStyle.MONOCHROME.name)
+        }.getOrDefault(AodAccentStyle.MONOCHROME)
+        aodContentPosition.value = runCatching {
+            AodContentPosition.valueOf(prefs.getString(KEY_AOD_CONTENT_POSITION, null) ?: AodContentPosition.CENTER.name)
+        }.getOrDefault(AodContentPosition.CENTER)
+        aodTextAlignment.value = runCatching {
+            AodTextAlignment.valueOf(prefs.getString(KEY_AOD_TEXT_ALIGNMENT, null) ?: AodTextAlignment.CENTER.name)
+        }.getOrDefault(AodTextAlignment.CENTER)
+        aodControlStyle.value = runCatching {
+            AodControlStyle.valueOf(prefs.getString(KEY_AOD_CONTROL_STYLE, null) ?: AodControlStyle.FILLED.name)
+        }.getOrDefault(AodControlStyle.FILLED)
+        aodUnlockMethod.value = runCatching {
+            AodUnlockMethod.valueOf(prefs.getString(KEY_AOD_UNLOCK_METHOD, null) ?: AodUnlockMethod.SLIDE.name)
+        }.getOrDefault(AodUnlockMethod.SLIDE)
+        aodClockStyle.value = runCatching {
+            AodClockStyle.valueOf(prefs.getString(KEY_AOD_CLOCK_STYLE, null) ?: AodClockStyle.BOLD_DIGITAL.name)
+        }.getOrDefault(AodClockStyle.BOLD_DIGITAL)
         reduceAnimation.value = prefs.getBoolean(KEY_REDUCE_ANIMATION, false)
         onboardingComplete.value = prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false)
         highPerformanceMode.value = prefs.getBoolean(KEY_HIGH_PERFORMANCE_MODE, false)
@@ -1869,6 +1974,216 @@ object AppSettings {
     fun setLockScreenKeepAwake(value: Boolean) {
         lockScreenKeepAwake.value = value
         prefs.edit().putBoolean(KEY_LOCK_SCREEN_KEEP_AWAKE, value).apply()
+    }
+
+    fun setAodModeEnabled(value: Boolean) {
+        aodModeEnabled.value = value
+        prefs.edit().putBoolean(KEY_AOD_MODE_ENABLED, value).apply()
+    }
+
+    fun setAodShowThumbnail(value: Boolean) {
+        aodShowThumbnail.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_THUMBNAIL, value).apply()
+    }
+
+    fun setAodShowArtist(value: Boolean) {
+        aodShowArtist.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_ARTIST, value).apply()
+    }
+
+    fun setAodShowAlbum(value: Boolean) {
+        aodShowAlbum.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_ALBUM, value).apply()
+    }
+
+    fun setAodShowProgress(value: Boolean) {
+        aodShowProgress.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_PROGRESS, value).apply()
+    }
+
+    fun setAodShowTimeLabels(value: Boolean) {
+        aodShowTimeLabels.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_TIME_LABELS, value).apply()
+    }
+
+    fun setAodShowControls(value: Boolean) {
+        aodShowControls.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_CONTROLS, value).apply()
+    }
+
+    fun setAodShowExitButton(value: Boolean) {
+        aodShowExitButton.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_EXIT_BUTTON, value).apply()
+    }
+
+    fun setAodArtworkGlow(value: Boolean) {
+        aodArtworkGlow.value = value
+        prefs.edit().putBoolean(KEY_AOD_ARTWORK_GLOW, value).apply()
+    }
+
+    fun setAodTouchLockEnabled(value: Boolean) {
+        aodTouchLockEnabled.value = value
+        prefs.edit().putBoolean(KEY_AOD_TOUCH_LOCK_ENABLED, value).apply()
+    }
+
+    fun setAodShowClock(value: Boolean) {
+        aodShowClock.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_CLOCK, value).apply()
+    }
+
+    fun setAodShowBattery(value: Boolean) {
+        aodShowBattery.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_BATTERY, value).apply()
+    }
+
+    fun setAodPixelShiftEnabled(value: Boolean) {
+        aodPixelShiftEnabled.value = value
+        prefs.edit().putBoolean(KEY_AOD_PIXEL_SHIFT_ENABLED, value).apply()
+    }
+
+    fun setAodShowLyricTicker(value: Boolean) {
+        aodShowLyricTicker.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHOW_LYRIC_TICKER, value).apply()
+    }
+
+    fun setAodAutoDimming(value: Boolean) {
+        aodAutoDimming.value = value
+        prefs.edit().putBoolean(KEY_AOD_AUTO_DIMMING, value).apply()
+    }
+
+    fun setAodGesturesEnabled(value: Boolean) {
+        aodGesturesEnabled.value = value
+        prefs.edit().putBoolean(KEY_AOD_GESTURES_ENABLED, value).apply()
+    }
+
+    fun setAodShakeToUnlock(value: Boolean) {
+        aodShakeToUnlock.value = value
+        prefs.edit().putBoolean(KEY_AOD_SHAKE_TO_UNLOCK, value).apply()
+    }
+
+    fun setAodAutoLockEnabled(value: Boolean) {
+        aodAutoLockEnabled.value = value
+        prefs.edit().putBoolean(KEY_AOD_AUTO_LOCK_ENABLED, value).apply()
+    }
+
+    fun setAodMarqueeTitles(value: Boolean) {
+        aodMarqueeTitles.value = value
+        prefs.edit().putBoolean(KEY_AOD_MARQUEE_TITLES, value).apply()
+    }
+
+    fun setAodMinimalLockedState(value: Boolean) {
+        aodMinimalLockedState.value = value
+        prefs.edit().putBoolean(KEY_AOD_MINIMAL_LOCKED_STATE, value).apply()
+    }
+
+    fun setAodProximityBlackout(value: Boolean) {
+        aodProximityBlackout.value = value
+        prefs.edit().putBoolean(KEY_AOD_PROXIMITY_BLACKOUT, value).apply()
+    }
+
+    fun setAodTrueAmbientMode(value: Boolean) {
+        aodTrueAmbientMode.value = value
+        prefs.edit().putBoolean(KEY_AOD_TRUE_AMBIENT_MODE, value).apply()
+    }
+
+    fun setAodAutoStartScreenOff(value: Boolean) {
+        aodAutoStartScreenOff.value = value
+        prefs.edit().putBoolean(KEY_AOD_AUTO_START_SCREEN_OFF, value).apply()
+    }
+
+    fun setAodThumbnailSize(value: Float) {
+        aodThumbnailSize.value = value
+        prefs.edit().putFloat(KEY_AOD_THUMBNAIL_SIZE, value).apply()
+    }
+
+    fun setAodThumbnailCornerRadius(value: Float) {
+        aodThumbnailCornerRadius.value = value
+        prefs.edit().putFloat(KEY_AOD_THUMBNAIL_CORNER_RADIUS, value).apply()
+    }
+
+    fun setAodControlSize(value: Float) {
+        aodControlSize.value = value
+        prefs.edit().putFloat(KEY_AOD_CONTROL_SIZE, value).apply()
+    }
+
+    fun setAodHorizontalPadding(value: Float) {
+        aodHorizontalPadding.value = value
+        prefs.edit().putFloat(KEY_AOD_HORIZONTAL_PADDING, value).apply()
+    }
+
+    fun setAodVerticalSpacing(value: Float) {
+        aodVerticalSpacing.value = value
+        prefs.edit().putFloat(KEY_AOD_VERTICAL_SPACING, value).apply()
+    }
+
+    fun setAodAmbientIntensity(value: Float) {
+        aodAmbientIntensity.value = value
+        prefs.edit().putFloat(KEY_AOD_AMBIENT_INTENSITY, value).apply()
+    }
+
+    fun setAodBrightness(value: Float) {
+        aodBrightness.value = value
+        prefs.edit().putFloat(KEY_AOD_BRIGHTNESS, value).apply()
+    }
+
+    fun setAodThumbnailShapeRotation(value: Int) {
+        aodThumbnailShapeRotation.value = value
+        prefs.edit().putInt(KEY_AOD_THUMBNAIL_SHAPE_ROTATION, value).apply()
+    }
+
+    fun setAodTitleMaxLines(value: Int) {
+        aodTitleMaxLines.value = value
+        prefs.edit().putInt(KEY_AOD_TITLE_MAX_LINES, value).apply()
+    }
+
+    fun setAodAutoDimTimeout(value: Int) {
+        aodAutoDimTimeout.value = value
+        prefs.edit().putInt(KEY_AOD_AUTO_DIM_TIMEOUT, value).apply()
+    }
+
+    fun setAodAutoLockTimeout(value: Int) {
+        aodAutoLockTimeout.value = value
+        prefs.edit().putInt(KEY_AOD_AUTO_LOCK_TIMEOUT, value).apply()
+    }
+
+    fun setAodThumbnailShape(value: AodThumbnailShape) {
+        aodThumbnailShape.value = value
+        prefs.edit().putString(KEY_AOD_THUMBNAIL_SHAPE, value.name).apply()
+    }
+
+    fun setAodBackgroundStyle(value: AodBackgroundStyle) {
+        aodBackgroundStyle.value = value
+        prefs.edit().putString(KEY_AOD_BACKGROUND_STYLE, value.name).apply()
+    }
+
+    fun setAodAccentStyle(value: AodAccentStyle) {
+        aodAccentStyle.value = value
+        prefs.edit().putString(KEY_AOD_ACCENT_STYLE, value.name).apply()
+    }
+
+    fun setAodContentPosition(value: AodContentPosition) {
+        aodContentPosition.value = value
+        prefs.edit().putString(KEY_AOD_CONTENT_POSITION, value.name).apply()
+    }
+
+    fun setAodTextAlignment(value: AodTextAlignment) {
+        aodTextAlignment.value = value
+        prefs.edit().putString(KEY_AOD_TEXT_ALIGNMENT, value.name).apply()
+    }
+
+    fun setAodControlStyle(value: AodControlStyle) {
+        aodControlStyle.value = value
+        prefs.edit().putString(KEY_AOD_CONTROL_STYLE, value.name).apply()
+    }
+
+    fun setAodUnlockMethod(value: AodUnlockMethod) {
+        aodUnlockMethod.value = value
+        prefs.edit().putString(KEY_AOD_UNLOCK_METHOD, value.name).apply()
+    }
+
+    fun setAodClockStyle(value: AodClockStyle) {
+        aodClockStyle.value = value
+        prefs.edit().putString(KEY_AOD_CLOCK_STYLE, value.name).apply()
     }
 
     fun setThemeMode(value: ThemeMode) {
@@ -2925,6 +3240,48 @@ object AppSettings {
     private const val KEY_LOCK_SCREEN_TALL_ARTWORK = "lock_screen_tall_artwork"
     private const val KEY_LOCK_SCREEN_QUICK_ACTIONS = "lock_screen_quick_actions"
     private const val KEY_LOCK_SCREEN_KEEP_AWAKE = "lock_screen_keep_awake"
+    private const val KEY_AOD_MODE_ENABLED = "aod_mode_enabled"
+    private const val KEY_AOD_SHOW_THUMBNAIL = "aod_show_thumbnail"
+    private const val KEY_AOD_SHOW_ARTIST = "aod_show_artist"
+    private const val KEY_AOD_SHOW_ALBUM = "aod_show_album"
+    private const val KEY_AOD_SHOW_PROGRESS = "aod_show_progress"
+    private const val KEY_AOD_SHOW_TIME_LABELS = "aod_show_time_labels"
+    private const val KEY_AOD_SHOW_CONTROLS = "aod_show_controls"
+    private const val KEY_AOD_SHOW_EXIT_BUTTON = "aod_show_exit_button"
+    private const val KEY_AOD_ARTWORK_GLOW = "aod_artwork_glow"
+    private const val KEY_AOD_TOUCH_LOCK_ENABLED = "aod_touch_lock_enabled"
+    private const val KEY_AOD_SHOW_CLOCK = "aod_show_clock"
+    private const val KEY_AOD_SHOW_BATTERY = "aod_show_battery"
+    private const val KEY_AOD_PIXEL_SHIFT_ENABLED = "aod_pixel_shift_enabled"
+    private const val KEY_AOD_SHOW_LYRIC_TICKER = "aod_show_lyric_ticker"
+    private const val KEY_AOD_AUTO_DIMMING = "aod_auto_dimming"
+    private const val KEY_AOD_GESTURES_ENABLED = "aod_gestures_enabled"
+    private const val KEY_AOD_SHAKE_TO_UNLOCK = "aod_shake_to_unlock"
+    private const val KEY_AOD_AUTO_LOCK_ENABLED = "aod_auto_lock_enabled"
+    private const val KEY_AOD_MARQUEE_TITLES = "aod_marquee_titles"
+    private const val KEY_AOD_MINIMAL_LOCKED_STATE = "aod_minimal_locked_state"
+    private const val KEY_AOD_PROXIMITY_BLACKOUT = "aod_proximity_blackout"
+    private const val KEY_AOD_TRUE_AMBIENT_MODE = "aod_true_ambient_mode"
+    private const val KEY_AOD_AUTO_START_SCREEN_OFF = "aod_auto_start_screen_off"
+    private const val KEY_AOD_THUMBNAIL_SIZE = "aod_thumbnail_size"
+    private const val KEY_AOD_THUMBNAIL_CORNER_RADIUS = "aod_thumbnail_corner_radius"
+    private const val KEY_AOD_CONTROL_SIZE = "aod_control_size"
+    private const val KEY_AOD_HORIZONTAL_PADDING = "aod_horizontal_padding"
+    private const val KEY_AOD_VERTICAL_SPACING = "aod_vertical_spacing"
+    private const val KEY_AOD_AMBIENT_INTENSITY = "aod_ambient_intensity"
+    private const val KEY_AOD_BRIGHTNESS = "aod_brightness"
+    private const val KEY_AOD_THUMBNAIL_SHAPE_ROTATION = "aod_thumbnail_shape_rotation"
+    private const val KEY_AOD_TITLE_MAX_LINES = "aod_title_max_lines"
+    private const val KEY_AOD_AUTO_DIM_TIMEOUT = "aod_auto_dim_timeout"
+    private const val KEY_AOD_AUTO_LOCK_TIMEOUT = "aod_auto_lock_timeout"
+    private const val KEY_AOD_THUMBNAIL_SHAPE = "aod_thumbnail_shape"
+    private const val KEY_AOD_BACKGROUND_STYLE = "aod_background_style"
+    private const val KEY_AOD_ACCENT_STYLE = "aod_accent_style"
+    private const val KEY_AOD_CONTENT_POSITION = "aod_content_position"
+    private const val KEY_AOD_TEXT_ALIGNMENT = "aod_text_alignment"
+    private const val KEY_AOD_CONTROL_STYLE = "aod_control_style"
+    private const val KEY_AOD_UNLOCK_METHOD = "aod_unlock_method"
+    private const val KEY_AOD_CLOCK_STYLE = "aod_clock_style"
     private const val KEY_CACHE_LIMIT = "audio_cache_limit_bytes"
     private const val KEY_REDUCE_ANIMATION = "reduce_animation"
     private const val KEY_ONBOARDING_COMPLETE = "onboarding_complete"

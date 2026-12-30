@@ -2396,6 +2396,8 @@ class PlaybackService : MediaLibraryService() {
         refreshCarConnection()
         // The lock screen player: up over the keyguard when the screen goes off
         // mid-song, gone again once the phone unlocks. See LockScreenController.
+        // AOD mode's screen-off autostart rides the same receiver; which of
+        // the two stands over the keyguard is AodController's precedence.
         androidx.core.content.ContextCompat.registerReceiver(
             this,
             screenStateReceiver,
@@ -2834,8 +2836,17 @@ class PlaybackService : MediaLibraryService() {
             val playing = player?.let {
                 it.mediaItemCount > 0 && (it.playWhenReady || AppSettings.lockScreenWhenPaused.value)
             } == true
+            // AOD autostart wants actual playback, not the when-paused
+            // allowance above — see AodController for the precedence
+            // between the two screen-off surfaces.
+            val aodPlaying = player?.let {
+                it.mediaItemCount > 0 && it.playWhenReady
+            } == true
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOff(context, playing)
+                Intent.ACTION_SCREEN_OFF -> {
+                    com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOff(context, playing)
+                    com.music.bitchord.ui.aod.AodController.onScreenOff(context, aodPlaying)
+                }
                 Intent.ACTION_SCREEN_ON -> com.music.bitchord.ui.lockscreen.LockScreenController.onScreenOn(context, playing)
                 Intent.ACTION_USER_PRESENT -> com.music.bitchord.ui.lockscreen.LockScreenController.onUserPresent()
             }

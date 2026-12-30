@@ -387,3 +387,47 @@ reader, so it disagreed the same way.
 - Fixture tests: Opus comment packet spanning pages with a large cover
   entry, and the alias field.
 - Version 1.13.13 (62), same stable signing key, label "BitChord ++".
+
+## Batch 18 — AOD mode ported from ArchiveTune (v1.13.14)
+Hybrid, as asked: the lock screen player is untouched, and ArchiveTune's
+full AOD mode stands beside it as a separate surface. Ported in three
+batches (player screen + host + settings; customisation screen with live
+preview; tile + screen saver + screen-off autostart + lock shell), all
+under `ui/aod/` with ArchiveTune's GPL-3.0 notice verbatim on the ported
+files (see NOTICE) and no ArchiveTune branding in the UI.
+- AOD player screen, clock widget, touch-lock overlay and the 42 `aod*`
+  preferences (master switch off by default) on AppSettings; opened from
+  the player ⋯ menu, which turns the master switch on. Customisation
+  screen with live preview under Settings > AOD mode, after Lock screen.
+- Shapes: ArchiveTune draws the artwork outlines with Material 3
+  expressive `MaterialShapes`, which BitChord's material3 (BOM
+  2024.12.01, 1.3.x) does not have — the expressive API arrived in 1.4.
+  `AodShapeUtils` traces each shape instead (polar-radius polygons and
+  scalloped discs, beziers for heart/ghost): close to the expressive
+  originals, not identical. If material3 is bumped past 1.4 these can
+  go back to `MaterialShapes`.
+- Quick Settings tile ("AOD Mode"): a tap opens AOD and turns the master
+  switch on, as upstream. Unlocked it routes through MainActivity;
+  locked it opens the lock shell below.
+- Screen saver: AOD as a DreamService (no Hilt; the host reads playback
+  through its own media controller), picked under Android Settings >
+  Display > Screen saver. Master switch gates it.
+- Screen-off autostart ("Display AOD when screen turns off", on by
+  default but gated by the master switch): rides the playback service's
+  screen receiver, the lock screen player's mechanism. Actual playback
+  only — the lock screen player's when-paused allowance does not apply.
+  Precedence: with the lock screen player on and able to appear, it wins
+  over the keyguard and AOD autostart stands down for that lock; the two
+  never race. Needs the same "Display over other apps" access as the
+  lock screen player (background activity start); Settings says so under
+  AOD mode when it is missing instead of failing silently.
+- Lock shell: over the keyguard AOD is its own activity
+  (`showWhenLocked`/`turnScreenOn`, own task, out of Recents), not
+  MainActivity with those flags as upstream — exiting AOD hands back to
+  the system lock screen, never the library. PIN/pattern/biometric are
+  untouched.
+- Ships with Batch 17's Opus embedded-lyrics fix. Version 1.13.14 (63),
+  same stable signing key, label "BitChord ++". Nothing device-verified
+  yet: AOD entry, customisation preview, tile, screen saver selection,
+  screen-off autostart, lock behaviour, battery/proximity, Opus lyrics
+  offline and lock screen player regression all need the phone.

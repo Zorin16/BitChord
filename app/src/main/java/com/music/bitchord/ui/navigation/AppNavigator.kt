@@ -56,6 +56,9 @@ sealed interface AppRoute {
 
     /** The Equalizer's list of preset curves. */
     data object EqualizerPresets : AppRoute
+
+    /** Settings → AOD Mode → AOD customization. */
+    data object AodCustomized : AppRoute
 }
 
 /**

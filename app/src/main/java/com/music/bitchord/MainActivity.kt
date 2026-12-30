@@ -172,6 +172,9 @@ import com.music.bitchord.data.scrobbling.ResonanceManager
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.ui.AddonBlockedAlert
+import com.music.bitchord.ui.aod.AodCustomizedScreen
+import com.music.bitchord.ui.aod.AodLaunch
+import com.music.bitchord.ui.aod.AodModeHost
 import com.music.bitchord.data.settings.LibrarySort
 import com.music.bitchord.data.settings.ThemeMode
 import com.music.bitchord.ui.components.AccountProfileSelector
@@ -470,6 +473,8 @@ class MainActivity : AppCompatActivity() {
         JamInviteLink.consume(intent)
         // Likewise for a link tapped or shared from another app — see [MusicLink].
         MusicLink.consume(intent)
+        // And the AOD tile's tap — see [AodLaunch].
+        AodLaunch.consume(intent)
         setContent {
             val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
             val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
@@ -577,6 +582,7 @@ class MainActivity : AppCompatActivity() {
         PlayerDeepLink.consume(intent)
         JamInviteLink.consume(intent)
         MusicLink.consume(intent)
+        AodLaunch.consume(intent)
     }
 }
 
@@ -777,6 +783,21 @@ private fun BitChordApp(
     var showSpotifyLogin by remember { mutableStateOf(false) }
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
+    // AOD mode over everything, opened from the player's ⋯ menu. The master
+    // switch in AppSettings says the feature is on; this says it is up now.
+    var showAodMode by remember { mutableStateOf(false) }
+    // The far end of the tile's relay — see [AodLaunch]. Picking the tile is
+    // what turns the master switch on, as the player menu entry does.
+    val openAodRequested by AodLaunch.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(openAodRequested) {
+        if (openAodRequested) {
+            if (!AppSettings.aodModeEnabled.value) {
+                AppSettings.setAodModeEnabled(true)
+            }
+            showAodMode = true
+            AodLaunch.handled()
+        }
+    }
     var embedLyricsTarget by remember { mutableStateOf<Song?>(null) }
     var embedPosterTarget by remember { mutableStateOf<Song?>(null) }
     var showLyricsOffset by remember { mutableStateOf(false) }
@@ -3474,6 +3495,14 @@ private fun BitChordApp(
                                     onChosen = { navigator.pop() },
                                     contentPadding = listPadding,
                                 )
+                            } else if (pageRoute == AppRoute.AodCustomized) {
+                                AodCustomizedScreen(
+                                    contentPadding = listPadding,
+                                    song = player.song,
+                                    position = player.position,
+                                    durationMs = player.durationMs,
+                                    isPlaying = player.isPlaying,
+                                )
                             } else if (pageRoute is AppRoute.SettingsChoice) {
                                 SettingsChoicePage(
                                     choice = pageRoute.choice,
@@ -3510,6 +3539,7 @@ private fun BitChordApp(
                                     onListenTogether = { navigator.push(AppRoute.ListenTogether) },
                                     onWearOs = { navigator.push(AppRoute.WearOs) },
                                     onConnect = { navigator.push(AppRoute.Connect) },
+                                    onCustomizeAod = { navigator.push(AppRoute.AodCustomized) },
                                     onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
                                     onAppLanguage = { showAppLanguage = true },
                                     onEditSignatureApi = { editingSignatureApi = true },
@@ -4232,6 +4262,7 @@ private fun BitChordApp(
                             is AppRoute.SettingsSection -> stringResource(route.category.title)
                             is AppRoute.SettingsChoice -> stringResource(route.choice.title)
                             AppRoute.EqualizerPresets -> stringResource(R.string.equalizer_preset)
+                            AppRoute.AodCustomized -> stringResource(R.string.aod_customize_title)
                             AppRoute.Replay -> stringResource(R.string.replay)
                             null -> when {
                                 detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
@@ -5165,6 +5196,20 @@ private fun BitChordApp(
                     {
                         songActions = null
                         MixViewRequest.open = true
+                    }
+                } else {
+                    null
+                },
+                // Always offered on the playing track, as in ArchiveTune:
+                // picking it is what turns the master switch on, so there is
+                // no settings visit standing between the row and the screen.
+                onAodMode = if (fromPlayer && !fromQueue) {
+                    {
+                        songActions = null
+                        if (!AppSettings.aodModeEnabled.value) {
+                            AppSettings.setAodModeEnabled(true)
+                        }
+                        showAodMode = true
                     }
                 } else {
                     null
@@ -6666,6 +6711,17 @@ private fun BitChordApp(
                 // here, the alert opened behind whichever it was.
                 inOwnWindow = playerRaised || songActions != null || browseActions != null,
             )
+        }
+
+        // AOD mode, over everything: it fades in as the player dims out,
+        // and back (or its exit button) fades it away again. Drawn last so
+        // nothing — bars, menus, alerts — sits on the always-on display.
+        AnimatedVisibility(
+            visible = showAodMode,
+            enter = fadeIn(tween(450, easing = FastOutSlowInEasing)),
+            exit = fadeOut(tween(300, easing = FastOutSlowInEasing)),
+        ) {
+            AodModeHost(onExit = { showAodMode = false })
         }
 
     }

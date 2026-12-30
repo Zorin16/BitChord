@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -184,6 +186,11 @@ fun SongActionsMenu(
      * the player passes one only while Automix is on.
      */
     onAutomixOverview: (() -> Unit)? = null,
+    /**
+     * Opens AOD mode over the player. Null hides the row — only the playing
+     * track's menu passes one, as with the sleep timer.
+     */
+    onAodMode: (() -> Unit)? = null,
     /**
      * Local files only (this fork): search lyrics / poster online and embed
      * the picked result into the file. Null hides the rows.
@@ -421,8 +428,18 @@ fun SongActionsMenu(
 
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.
-        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
+        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null || onAodMode != null) {
             if (startsGroup()) IosMenuSeparator()
+            // The always-on display, beside the sleep timer: both are about
+            // leaving the phone alone with the music.
+            onAodMode?.let {
+                ActionRow(
+                    icon = Icons.Rounded.Bedtime,
+                    label = stringResource(R.string.aod_mode),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
             if (showSleepTimer) {
                 ActionRow(
                     icon = SfIcons.SleepTimer,

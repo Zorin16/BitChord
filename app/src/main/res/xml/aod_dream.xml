@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The AOD screen saver's settings page is the app itself: the master
+  switch and the customisation screen live in BitChord's Settings.
+-->
+<dream xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.music.bitchord.MainActivity" />

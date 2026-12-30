@@ -22,3 +22,11 @@ GPLv3 Section 7c: Prohibiting Misrepresentation of Origin — modified
 versions must be identified as different from the original version.
 GPLv3 Section 7e: no rights are granted to use the name "Morphe" or
 any of that project's trade names, trademarks, service marks, or logos.
+
+AOD mode (v1.13.14): the always-on player screen, its customisation
+screen, clock and touch-lock overlay, Quick Settings tile and screen
+saver are ported from ArchiveTune (https://github.com/rukamori/ArchiveTune),
+© Rukamori, licensed under the GNU General Public License v3.0. The
+ported files carry ArchiveTune's copyright notice verbatim; no
+ArchiveTune name, logo or branding is used in the app, and this fork
+is not ArchiveTune.

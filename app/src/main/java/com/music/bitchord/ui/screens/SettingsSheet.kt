@@ -214,6 +214,8 @@ fun SettingsScreen(
     onWearOs: () -> Unit,
     /** Opens [ConnectScreen]: the BitChord desktop app on the same network. */
     onConnect: () -> Unit = {},
+    /** Opens the AOD customisation page, under AOD Mode. */
+    onCustomizeAod: () -> Unit = {},
     onSpotifyCanvasAuth: () -> Unit,
     onAppLanguage: () -> Unit,
     onEditSignatureApi: () -> Unit,
@@ -271,6 +273,8 @@ fun SettingsScreen(
     val lockScreenTallArtwork by AppSettings.lockScreenTallArtwork.collectAsStateWithLifecycle()
     val lockScreenQuickActions by AppSettings.lockScreenQuickActions.collectAsStateWithLifecycle()
     val lockScreenKeepAwake by AppSettings.lockScreenKeepAwake.collectAsStateWithLifecycle()
+    val aodModeEnabled by AppSettings.aodModeEnabled.collectAsStateWithLifecycle()
+    val aodAutoStartScreenOff by AppSettings.aodAutoStartScreenOff.collectAsStateWithLifecycle()
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
@@ -1846,6 +1850,62 @@ fun SettingsScreen(
                     },
                     onClick = { if (lockScreenPlayer) AppSettings.setLockScreenKeepAwake(!lockScreenKeepAwake) },
                 )
+            }
+        }
+        if (shows(SettingsCategory.AOD_MODE)) SearchableSettingsGroup(
+            search,
+            header = stringResource(R.string.aod_mode),
+            footer = stringResource(R.string.aod_mode_footer),
+        ) {
+            val aodModeTitle = stringResource(R.string.aod_customize_mode_enabled)
+            row(aodModeTitle, "aod", "always on", "always-on", "ambient") {
+                SettingsRow(
+                    icon = SfIcons.SleepTimer,
+                    title = aodModeTitle,
+                    subtitle = stringResource(R.string.aod_customize_mode_enabled_desc),
+                    trailing = {
+                        IosSwitch(
+                            checked = aodModeEnabled,
+                            onCheckedChange = AppSettings::setAodModeEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setAodModeEnabled(!aodModeEnabled) },
+                )
+            }
+            val customizeAodTitle = stringResource(R.string.aod_customize_title)
+            row(customizeAodTitle, "aod", "always on", "always-on", "customize", "shape", "clock") {
+                SettingsRow(
+                    icon = SfIcons.Tune,
+                    title = customizeAodTitle,
+                    subtitle = stringResource(R.string.aod_customize_entry_desc),
+                    trailing = { Chevron() },
+                    onClick = onCustomizeAod,
+                )
+            }
+            // Screen-off autostart is an activity started from the
+            // background, so it needs the same access the lock screen
+            // player does. Without it the autostart would simply never
+            // happen; say so here, where the switch that needs it lives.
+            if (aodModeEnabled && aodAutoStartScreenOff) {
+                val aodAccessTitle = stringResource(R.string.aod_autostart_permission)
+                row(aodAccessTitle, "aod", "permission", "display over", "screen off", "autostart") {
+                    val context = LocalContext.current
+                    var aodAccess by remember { mutableStateOf(LockScreenAccess.granted(context)) }
+                    androidx.lifecycle.compose.LifecycleEventEffect(
+                        androidx.lifecycle.Lifecycle.Event.ON_RESUME,
+                    ) {
+                        aodAccess = LockScreenAccess.granted(context)
+                    }
+                    if (!aodAccess) {
+                        SettingsRow(
+                            icon = SfIcons.Lock,
+                            title = aodAccessTitle,
+                            subtitle = stringResource(R.string.aod_autostart_permission_subtitle),
+                            trailing = { Chevron() },
+                            onClick = { LockScreenAccess.openNextMissing(context) },
+                        )
+                    }
+                }
             }
         }
         if (shows(SettingsCategory.PERFORMANCE)) SearchableSettingsGroup(search, header = stringResource(R.string.performance)) {
@@ -3438,6 +3498,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
     CONTENT_PREFERENCES(R.string.content_preferences),
     APPEARANCE(R.string.appearance),
     LOCK_SCREEN(R.string.lock_screen),
+    AOD_MODE(R.string.aod_mode),
     PERFORMANCE(R.string.performance),
     LOCAL_MUSIC(R.string.local_music),
     STORAGE(R.string.storage),
@@ -3454,6 +3515,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
             CONTENT_PREFERENCES -> SfIcons.Video
             APPEARANCE -> SfIcons.Appearance
             LOCK_SCREEN -> SfIcons.Lock
+            AOD_MODE -> SfIcons.SleepTimer
             PERFORMANCE -> SfIcons.Performance
             LOCAL_MUSIC -> SfIcons.LibraryMusic
             STORAGE -> SfIcons.Storage
